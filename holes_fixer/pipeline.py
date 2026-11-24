@@ -10,7 +10,7 @@ import manifold3d as mf
 import numpy as np
 
 from . import detect, meshutil, roof
-from .settings import Settings
+from .settings import SHAPES, Settings
 
 
 @dataclass
@@ -43,6 +43,8 @@ class ObjectAnalysis:
     decisions: list[roof.Decision] = field(default_factory=list)
     solid: mf.Manifold | None = None
     error: str = ""
+    # je Loch und Form: (machbar, Grund, Schnittkörper) – für Auswahl und Vorschau
+    options: dict[int, dict[str, tuple[bool, str, object]]] = field(default_factory=dict)
 
 
 @dataclass
@@ -105,17 +107,36 @@ def analyse_object(obj: ObjectInput, settings: Settings) -> ObjectAnalysis:
     an.solid = solid
     an.holes = detect.detect_holes(v, f, settings)
     an.decisions, _ = roof.plan_holes(solid, an.holes, settings)
+    an.options = shape_options(solid, an.holes, settings)
     return an
+
+
+def shape_options(solid, holes, settings: Settings) -> dict[int, dict[str, tuple[bool, str, object]]]:
+    """Jede Form für jedes Kandidaten-Loch einzeln gegen den Originalkörper prüfen."""
+    out: dict[int, dict[str, tuple[bool, str, object]]] = {}
+    for h in holes:
+        if h.status != detect.STATUS_CANDIDATE:
+            continue
+        out[h.index] = {}
+        for shape in SHAPES:
+            decs, _ = roof.plan_holes(solid, holes, settings, selected={h.index}, shape_override={h.index: shape})
+            d = next(x for x in decs if x.hole.index == h.index)
+            reason = d.attempts[-1].reason if d.attempts and not d.fixable else ""
+            out[h.index][shape] = (d.fixable, reason, d.cut if d.fixable else None)
+    return out
 
 
 SIMPLIFY_MM = 0.0   # 0 = aus; sonst Splitter-Bereinigung (verändert auch Originalflächen minimal)
 
 
-def apply_object(an: ObjectAnalysis, settings: Settings, selected: set[int]) -> ObjectResult:
-    """Ausgewählte Löcher anpassen (Platz wird gegen den Zwischenstand neu geprüft)."""
+def apply_object(an: ObjectAnalysis, settings: Settings, selected: set[int],
+                 shapes: dict[int, str] | None = None) -> ObjectResult:
+    """Ausgewählte Löcher anpassen (Platz wird gegen den Zwischenstand neu geprüft).
+
+    shapes: je Loch die gewählte Form; ohne Angabe gilt die Kette aus den Einstellungen."""
     if an.solid is None:
         raise ValueError(an.error or "Objekt nicht analysiert")
-    decisions, _ = roof.plan_holes(an.solid, an.holes, settings, selected=selected)
+    decisions, _ = roof.plan_holes(an.solid, an.holes, settings, selected=selected, shape_override=shapes)
     # nicht ausgewählte, ohnehin nicht anpassbare Löcher behalten ihren Grund aus der Analyse
     before = {d.hole.index: d for d in an.decisions}
     decisions = [before[d.hole.index] if (d.reason == "nicht ausgewählt" and d.hole.index in before

@@ -50,11 +50,59 @@ def wait_for(win, typ, timeout=20):
     raise AssertionError(f"keine Nachricht {typ}: {win.posted}")
 
 
-def test_registration_needs_no_upfront_permission(plugin):
+def test_registration_tab_and_script(plugin):
     orca, mod, _ = plugin
     mod.HolesFixerPlugin().register_capabilities()
-    assert orca._state["permissions"] is None
-    assert orca._state["registered"] == [mod.HolesFixer]
+    assert orca._state["permissions"] == {"threading": True}
+    assert orca._state["registered"] == [mod.HolesFixerPage, mod.HolesFixer]
+
+
+def wait_posts(state, typ, timeout=20):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        for m in state.get("page_posts", []):
+            if m.get("type") == typ:
+                return m
+            if m.get("type") == "error":
+                raise AssertionError(m["text"])
+        time.sleep(0.02)
+    raise AssertionError(f"keine Nachricht {typ}: {state.get('page_posts')}")
+
+
+def test_tab_flow_with_preview(plugin):
+    """Tab: Seite laden, Analyse, 3D-Vorschau (vorher/nachher), Anpassen – mit eigenem Worker."""
+    orca, mod, opened = plugin
+    page = mod.HolesFixerPage()
+    html = page.get_ui()
+    assert '"mode": "page"' in html and "<canvas" in html
+    page.on_message({"cmd": "ready"})
+    res = wait_posts(orca._state, "results")
+    row = next(r for r in res["rows"] if r["fixable"])
+    page.on_message({"cmd": "preview", "key": row["key"]})
+    pv = wait_posts(orca._state, "preview")
+    assert pv["key"] == row["key"] and "error" not in pv
+    d = pv["data"]
+    assert d["after"] is not None
+    for variant in ("full", "half"):
+        b, a = d["before"][variant], d["after"][variant]
+        assert len(b["cls"]) > 0 and 1 in a["cls"] and 1 not in b["cls"]   # neue Dachflächen markiert
+        assert 2 in b["cls"]                                                 # Ausschnittkanten
+        assert len(b["pos"]) % 3 == 0 and max(b["tri"]) < len(b["pos"]) // 3
+    # andere Form wählen: Vorschau passt sich an, Anpassen nutzt sie
+    assert [o["shape"] for o in row["options"] if o["ok"]] == ["teardrop", "capped", "flat"]
+    orca._state["page_posts"].clear()
+    page.on_message({"cmd": "preview", "key": row["key"], "shape": "flat"})
+    pv2 = wait_posts(orca._state, "preview")
+    assert pv2["shape"] == "flat" and pv2["data"]["shape"] == "Flaches Dach"
+    assert pv2["data"]["after"]["full"]["pos"] != d["after"]["full"]["pos"]
+    page.on_message({"cmd": "apply", "selection": [{"key": row["key"], "shape": "flat"}]})
+    rep = wait_posts(orca._state, "report")
+    assert rep["output"]["method"] == "B"
+    assert [e["shape"] for e in rep["report"]["fixed"]] == ["Flaches Dach"]
+    page._session.q.put(("close", None))
+    page._session._worker.join(5)
+    page._session.analyses.clear()
+    page._session.previews.clear()
 
 
 def test_result_name(plugin):

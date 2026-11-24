@@ -137,7 +137,12 @@ def install(model: Model, plater: Plater):
         def failure(status, message, data=""):
             return ExecutionResult("failure", message)
 
+    class PagesBase(_Base):
+        def post_message(self, data):
+            state.setdefault("page_posts", []).append(data)
+
     orca.script = types.SimpleNamespace(ScriptPluginCapabilityBase=ScriptBase)
+    orca.pages = types.SimpleNamespace(PagesPluginCapabilityBase=PagesBase)
     orca.base = _Base
     orca.plugin = lambda cls: cls
     orca.register_capability = lambda cls: state["registered"].append(cls)

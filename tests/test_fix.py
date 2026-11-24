@@ -232,3 +232,30 @@ def test_side_breaking_countersink_gets_straight_extrude():
             rho = 4.5 - x_probe if x_probe < 2.25 else 2.25
             cone_top = np.sqrt(max(rho ** 2 - dy ** 2, 0))
             assert top == pytest.approx(15 + max(apex - dy, cone_top), abs=0.03)
+
+
+def test_shape_options_with_short_reasons():
+    """Jede Form wird je Loch einzeln geprüft; nicht machbare mit knapper Begründung."""
+    from holes_fixer import report
+    m = b.box_with_hole(center=(20, 15, 26.0))
+    an = pipeline.analyse_object(make_obj(m), Settings())
+    opts = an.options[an.holes[0].index]
+    assert {k: v[0] for k, v in opts.items()} == {"teardrop": False, "capped": False, "flat": True}
+    row = report.hole_rows([an], Settings())[0]
+    whys = {o["shape"]: o["why"] for o in row["options"]}
+    assert whys["teardrop"] in ("bricht durch", "Wand zu dünn") and whys["flat"] == ""
+    assert set(row["profiles"]) == {"flat"}
+
+
+def test_apply_with_chosen_shape_per_hole():
+    """Gewählte Form gilt ohne Fallback; andere Löcher können eine andere Form haben."""
+    m = b.box() - b.cylinder(np.array([20, 15, 8.0]), np.array([1.0, 0, 0]), 2.5, 60) \
+        - b.cylinder(np.array([20, 15, 20.0]), np.array([1.0, 0, 0]), 2.5, 60)
+    s = Settings()
+    an = pipeline.analyse_object(make_obj(m), s)
+    lo, hi = sorted(an.holes, key=lambda h: h.center[2])
+    res = pipeline.apply_object(an, s, {lo.index, hi.index}, {lo.index: "flat", hi.index: "capped"})
+    shapes = {d.hole.index: d.shape for d in res.decisions}
+    assert shapes == {lo.index: "flat", hi.index: "capped"}
+    assert all(len(d.attempts) == 1 for d in res.decisions)
+    check_result(m, res)

@@ -19,6 +19,20 @@ END_MARGIN_MM = 1.0          # Überstand des Schnittkörpers an offenen Enden
 REASON_BREAKTHROUGH = "Durchbruch"
 REASON_WALL = "Wandstärke"
 REASON_UNCERTAIN = "unsichere Erkennung"
+REASON_NO_GAIN = "Kappe nicht niedriger als Teardrop"
+
+
+def short_reason(reason: str) -> str:
+    """Ganz knappe Begründung für die Formauswahl."""
+    if reason.startswith(REASON_BREAKTHROUGH):
+        where = reason[len(REASON_BREAKTHROUGH):].strip()
+        return "bricht durch" + ("" if where in ("", "nach außen") else f" ({where.removeprefix('in ')})")
+    if reason.startswith(REASON_WALL):
+        where = reason[len(REASON_WALL):].strip()
+        return "Wand zu dünn" + ("" if where in ("", "zur Außenfläche") else f" ({where.removeprefix('zu ')})")
+    if reason == REASON_NO_GAIN:
+        return "wie Teardrop"
+    return reason
 
 
 # ---------------------------------------------------------------- 2D-Profile
@@ -251,10 +265,13 @@ def _blockers(escape: mf.Manifold, others: list[tuple[str, mf.Manifold]]) -> str
 
 
 def plan_holes(solid: mf.Manifold, holes: list[detect.Hole], settings: Settings,
-               selected: set[int] | None = None, progress=None) -> tuple[list[Decision], mf.Manifold]:
+               selected: set[int] | None = None, progress=None,
+               shape_override: dict[int, str] | None = None) -> tuple[list[Decision], mf.Manifold]:
     """Löcher nacheinander prüfen und anpassen; Ergebnis ist (Entscheidungen, neuer Körper).
 
     selected: Indizes (hole.index) der anzupassenden Löcher; None = alle Kandidaten.
+    shape_override: je Loch eine fest gewählte Form (ohne Fallback); sonst die Kette aus den
+    Einstellungen (bevorzugte Form, dann flachere).
     """
     decisions: list[Decision] = []
     current = solid
@@ -285,9 +302,12 @@ def plan_holes(solid: mf.Manifold, holes: list[detect.Hole], settings: Settings,
         disk = mf.CrossSection([hole.section]) if hole.section is not None else _disk(hole.radius)
         decision = Decision(hole, False)
         others = [b for b in hole_bodies if b[0] != f"Loch #{hole.index}"] + roof_bodies
-        for shape in settings.shape_chain():
+        chain = [shape_override[hole.index]] if shape_override and hole.index in shape_override \
+            else settings.shape_chain()
+        for shape in chain:
             poly = hole_profile(hole, shape, theta, settings.cap_height_mm)
             if poly is None:
+                decision.attempts.append(Attempt(shape, False, REASON_NO_GAIN))
                 continue
             cut_cs = mf.CrossSection([poly])
             roof_cs = cut_cs - disk

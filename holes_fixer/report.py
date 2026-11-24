@@ -63,6 +63,19 @@ def hole_rows(analyses, settings: Settings) -> list[dict]:
                 "preview": _profile_svg(d.shape, h, settings),
                 "notes": an.obj.notes,
             })
+            row = rows[-1]
+            opts = an.options.get(h.index)
+            if opts:
+                row["options"] = [{"shape": sh, "label": SHAPE_LABELS[sh], "ok": ok, "why": roof.short_reason(reason)}
+                                  for sh, (ok, reason, _cut) in opts.items()]
+                row["profiles"] = {sh: _profile_svg(sh, h, settings) for sh, (ok, _r, _c) in opts.items() if ok}
+                if not d.fixable and any(o["ok"] for o in row["options"]):
+                    # einzeln machbar, nur im Zusammenspiel mit anderen Dächern nicht: wählbar lassen
+                    row["fixable"] = True
+                    row["status"] = "ok"
+                    first = next(sh for sh in settings.shape_chain() + list(opts) if opts[sh][0])
+                    row["shape"], row["shape_label"] = first, SHAPE_LABELS[first]
+                    row["conflict"] = d.detail or d.reason
     return rows
 
 

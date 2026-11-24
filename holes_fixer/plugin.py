@@ -1,8 +1,13 @@
-"""Dünne Orca-Schicht: Modell lesen, Dialog, Projekt-Export und Übergabe an Orca.
+"""Dünne Orca-Schicht: Modell lesen, Oberfläche, Projekt-Export und Übergabe an Orca.
 
-Threading (Orca 2.5.2): execute() läuft auf einem Script-Worker. UI-Callbacks
-(on_message) laufen auf dem UI-Thread. export_3mf_copy() verlangt den UI-Thread,
-deshalb passiert der Export in on_message. Rechenarbeit bleibt auf dem Worker.
+Zwei Einstiege mit derselben Oberfläche (ui/dialog.html):
+- Tab „Holes Fixer“ im Hauptfenster (Capability-Typ pages), mit eigenem Worker-Thread.
+- Script „Holes Fixer“ (▶ im Plugins-Dialog): Fenster, Worker = Orcas Script-Thread.
+
+Threading (Orca 2.5.2): Nachrichten der Seite (on_message) kommen auf dem UI-Thread an.
+Dort passieren Projekt-Export (export_3mf_copy verlangt den UI-Thread) und das Auslesen des
+Modells (Momentaufnahme, damit nichts parallel zu Änderungen in Orca gelesen wird).
+Rechenarbeit läuft auf dem Worker.
 """
 from __future__ import annotations
 
@@ -19,8 +24,8 @@ import numpy as np
 
 import orca
 
-from . import pipeline, project3mf, report
-from .settings import Settings
+from . import pipeline, preview, project3mf, report
+from .settings import SHAPE_LABELS, SHAPES, Settings
 
 PLUGIN_NAME = "Holes Fixer"
 EXPORT_NAME = "HolesFixer_Export.3mf"
@@ -61,10 +66,18 @@ def result_name(stem: str) -> str:
 
 
 def declare_permissions() -> None:
-    """Keine Berechtigung vorab: Der Ergebnisname hängt vom Projekt ab, und Orca vergleicht
-    Prozessaufrufe exakt. `open -a OrcaSlicer <Ergebnis>` läuft auf dem UI-Thread, dort fragt
-    Orca beim ersten Mal je Projekt nach."""
-    return None
+    """Vorab nur `threading` (eigener Worker für den Tab). Der Öffnen-Aufruf hängt vom
+    Projektnamen ab und Orca vergleicht Prozessaufrufe exakt; `open -a OrcaSlicer <Ergebnis>`
+    läuft auf dem UI-Thread, dort fragt Orca beim ersten Mal je Projekt nach."""
+    try:
+        orca.request_permissions(threading=True)
+    except (AttributeError, TypeError):
+        pass
+
+
+def page_html(settings: Settings, mode: str) -> str:
+    html = (Path(__file__).parent / "ui" / "dialog.html").read_text(encoding="utf-8")
+    return html.replace("/*INITIAL*/null", json.dumps({"settings": settings.to_dict(), "mode": mode}))
 
 
 # ------------------------------------------------------------------ Modell lesen
@@ -101,8 +114,11 @@ def read_objects(model, indices: list[int] | None = None) -> list[pipeline.Objec
 # ------------------------------------------------------------------ Sitzung
 
 class Session:
-    def __init__(self, cap):
+    def __init__(self, cap, sink=None):
         self.cap = cap
+        self.sink = sink                # Tab: cap.post_message; Fenster: None (window.post)
+        self.previews: dict[str, dict] = {}
+        self._worker: threading.Thread | None = None
         self.q: queue.Queue = queue.Queue()
         self.cancel = threading.Event()
         self.window = None
@@ -125,15 +141,18 @@ class Session:
     def on_message(self, msg):
         try:
             cmd = (msg or {}).get("cmd")
-            if cmd == "ready":
-                self._export_project()
-                self.q.put(("analyse", None))
-            elif cmd == "analyse":
-                self.settings = Settings.from_dict(msg.get("settings"))
-                self.scope = msg.get("scope", self.scope)
-                self.cap.save_config(json.dumps(self.settings.to_dict()))
+            if cmd in ("ready", "analyse"):
+                if cmd == "analyse":
+                    self.settings = Settings.from_dict(msg.get("settings"))
+                    self.scope = msg.get("scope", self.scope)
+                    self.cap.save_config(json.dumps(self.settings.to_dict()))
                 self.cancel.clear()
-                self.q.put(("analyse", None))
+                self._export_project()
+                indices, scope_text = self._object_indices()
+                objs = read_objects(orca.host.model(), indices)
+                self.q.put(("analyse", (objs, scope_text)))
+            elif cmd == "preview":
+                self.q.put(("preview", (str(msg.get("key")), msg.get("shape"))))
             elif cmd == "apply":
                 self.cancel.clear()
                 self.q.put(("apply", list(msg.get("selection") or [])))
@@ -154,8 +173,8 @@ class Session:
         self.q.put(("close", None))
 
     def _export_project(self):
-        if self.export_path is not None or self.export_error:
-            return
+        """Projekt bei jeder Analyse neu exportieren (es kann sich seitdem geändert haben)."""
+        self.export_path, self.export_error = None, ""
         try:
             wd = work_dir()
             wd.mkdir(parents=True, exist_ok=True)
@@ -184,37 +203,49 @@ class Session:
 
     # ---------------- Worker
     def post(self, payload):
-        if self.window is not None:
-            try:
+        try:
+            if self.sink is not None:
+                self.sink(payload)
+            elif self.window is not None:
                 self.window.post(payload)
-            except Exception:  # noqa: BLE001
-                pass
+        except Exception:  # noqa: BLE001
+            pass
 
-    def run(self):
-        html = (Path(__file__).parent / "ui" / "dialog.html").read_text(encoding="utf-8")
-        html = html.replace("/*INITIAL*/null", json.dumps({"settings": self.settings.to_dict()}))
-        ui = orca.host.ui
-        self.window = ui.create_window(html=html, title=PLUGIN_NAME, width=1100, height=760,
-                                       on_message=self.on_message, on_close=self.on_close,
-                                       style=ui.WINDOW_MODAL)
+    def _loop(self, alive=lambda: True):
         while True:
             try:
                 cmd, arg = self.q.get(timeout=1.0)
             except queue.Empty:
-                if not self.window.is_open():
+                if not alive():
                     break
                 continue
             if cmd == "close":
                 break
             try:
                 if cmd == "analyse":
-                    self.analyse()
+                    self.analyse(*arg)
                 elif cmd == "apply":
                     self.apply(arg)
+                elif cmd == "preview":
+                    self.preview(*arg)
             except Exception as exc:  # noqa: BLE001
                 traceback.print_exc()
                 self.post({"type": "error", "text": f"{type(exc).__name__}: {exc}"})
+
+    def run(self):
+        """Fenster-Modus (Script): blockiert Orcas Script-Worker bis zum Schließen."""
+        ui = orca.host.ui
+        self.window = ui.create_window(html=page_html(self.settings, "window"), title=PLUGIN_NAME,
+                                       width=1280, height=800, on_message=self.on_message,
+                                       on_close=self.on_close, style=ui.WINDOW_MODAL)
+        self._loop(alive=lambda: self.window.is_open())
         return orca.ExecutionResult.success(message="")
+
+    def start_worker(self):
+        """Tab-Modus: eigener Worker-Thread (Berechtigung `threading`)."""
+        if self._worker is None or not self._worker.is_alive():
+            self._worker = threading.Thread(target=self._loop, name="HolesFixer", daemon=True)
+            self._worker.start()
 
     def _object_indices(self) -> tuple[list[int] | None, str]:
         model = orca.host.model()
@@ -225,11 +256,9 @@ class Session:
         idx = [i for i, p in enumerate(plates) if p == cur]
         return idx, f"Platte {cur + 1}"
 
-    def analyse(self):
-        self.post({"type": "status", "text": "Lese Modell …", "progress": 0.0})
-        indices, scope_text = self._object_indices()
-        objs = read_objects(orca.host.model(), indices)
+    def analyse(self, objs: list[pipeline.ObjectInput], scope_text: str):
         self.analyses = []
+        self.previews = {}
         for k, obj in enumerate(objs):
             if self.cancel.is_set():
                 self.post({"type": "status", "text": "Abgebrochen", "progress": None})
@@ -243,11 +272,38 @@ class Session:
                    "settings": self.settings.to_dict(),
                    "export_ok": self.export_path is not None, "export_error": self.export_error})
 
-    def apply(self, selection: list[str]):
-        chosen: dict[int, set[int]] = {}
-        for key in selection:
+    def preview(self, key: str, shape: str | None = None):
+        """3D-Ausschnitt eines Lochs; nachher mit der gewählten Form (sonst dem Vorschlag)."""
+        oi, hi = (int(x) for x in key.split(":"))
+        an = next((a for a in self.analyses if a.obj.index == oi), None)
+        dec = next((d for d in (an.decisions if an else []) if d.hole.index == hi), None)
+        if an is None or dec is None or an.solid is None:
+            self.post({"type": "preview", "key": key, "shape": shape, "error": "Loch nicht (mehr) vorhanden – neu analysieren."})
+            return
+        opts = an.options.get(hi, {})
+        if shape not in opts:
+            shape = dec.shape if dec.fixable else next((sh for sh, o in opts.items() if o[0]), None)
+        cache = f"{key}:{shape}"
+        if cache not in self.previews:
+            cut = opts[shape][2] if shape in opts and opts[shape][0] else None
+            try:
+                data = preview.hole_preview(an.solid, dec.hole, cut)
+            except Exception as exc:  # noqa: BLE001
+                traceback.print_exc()
+                self.post({"type": "preview", "key": key, "shape": shape, "error": f"Vorschau nicht möglich: {exc}"})
+                return
+            data["label"] = f"{an.obj.name} – Loch {hi}"
+            data["shape"] = SHAPE_LABELS.get(shape, "") if cut is not None else ""
+            self.previews[cache] = data
+        self.post({"type": "preview", "key": key, "shape": shape, "data": self.previews[cache]})
+
+    def apply(self, selection: list):
+        """selection: Einträge {"key": "obj:loch", "shape": Form} (oder nur der Schlüssel)."""
+        chosen: dict[int, dict[int, str | None]] = {}
+        for item in selection:
+            key, shape = (item.get("key"), item.get("shape")) if isinstance(item, dict) else (item, None)
             oi, hi = str(key).split(":")
-            chosen.setdefault(int(oi), set()).add(int(hi))
+            chosen.setdefault(int(oi), {})[int(hi)] = shape if shape in SHAPES else None
         results, skipped = [], []
         work = [an for an in self.analyses if an.obj.index in chosen]
         for k, an in enumerate(work):
@@ -255,7 +311,9 @@ class Session:
                 self.post({"type": "status", "text": "Abgebrochen", "progress": None})
                 return
             self.post({"type": "status", "text": f"Passe {an.obj.name} an …", "progress": k / max(len(work), 1)})
-            res = pipeline.apply_object(an, self.settings, chosen[an.obj.index])
+            picks = chosen[an.obj.index]
+            shapes = {hi: sh for hi, sh in picks.items() if sh}
+            res = pipeline.apply_object(an, self.settings, set(picks), shapes or None)
             results.append(res)
         skipped = [an for an in self.analyses if an.obj.index not in chosen]
         changed = [r for r in results if r.changed]
@@ -331,8 +389,42 @@ class HolesFixer(orca.script.ScriptPluginCapabilityBase):
                                                 f"{type(exc).__name__}: {exc}")
 
 
+_PagesBase = getattr(getattr(orca, "pages", None), "PagesPluginCapabilityBase", None)
+
+if _PagesBase is not None:
+    class HolesFixerPage(_PagesBase):
+        """Tab „Holes Fixer“ im Orca-Hauptfenster."""
+
+        def __init__(self):
+            super().__init__()
+            self._session: Session | None = None
+
+        def get_name(self):
+            return PLUGIN_NAME
+
+        def get_default_config(self):
+            return Settings().to_dict()
+
+        def _get_session(self) -> Session:
+            if self._session is None:
+                self._session = Session(self, sink=self.post_message)
+            self._session.start_worker()
+            return self._session
+
+        def get_ui(self):
+            sess = self._get_session()
+            return page_html(sess.settings, "page")
+
+        def on_message(self, message):
+            self._get_session().on_message(message)
+else:  # pragma: no cover - Orca ohne pages-API
+    HolesFixerPage = None
+
+
 @orca.plugin
 class HolesFixerPlugin(orca.base):
     def register_capabilities(self):
         declare_permissions()
+        if HolesFixerPage is not None:
+            orca.register_capability(HolesFixerPage)
         orca.register_capability(HolesFixer)

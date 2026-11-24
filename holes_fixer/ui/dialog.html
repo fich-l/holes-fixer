@@ -31,7 +31,9 @@
   th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; }
   th { color: var(--muted); font-weight: 500; font-size: 12px; position: sticky; top: 0; background: var(--bg); }
   td.num { text-align: right; font-variant-numeric: tabular-nums; }
-  .tablewrap { max-height: 380px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+  .tablewrap { max-height: 520px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+  select.shp { max-width: 230px; }
+  .why { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
   .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); } .muted { color: var(--muted); }
   .small { font-size: 11px; color: var(--muted); }
   svg.pv { display: block; }
@@ -39,6 +41,19 @@
   #report { margin-top: 12px; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; display: none; }
   #report ul { margin: 4px 0 8px 18px; padding: 0; }
   #error { color: var(--bad); white-space: pre-wrap; }
+  #main { display: flex; gap: 14px; align-items: flex-start; }
+  #left { flex: 1 1 auto; min-width: 0; }
+  #viewer { flex: 0 0 420px; position: sticky; top: 8px; border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+  #viewer canvas { width: 100%; height: 360px; display: block; border-radius: 4px; background: #eef1f3; cursor: grab; touch-action: none; }
+  #viewer canvas:active { cursor: grabbing; }
+  #vbar { display: flex; gap: 6px; align-items: center; margin: 6px 0 2px; flex-wrap: wrap; }
+  #vbar button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  #vtitle { font-weight: 600; margin-bottom: 4px; min-height: 18px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 10px; vertical-align: -1px; }
+  tbody tr.row { cursor: pointer; }
+  tbody tr.row:hover td { background: rgba(0,150,136,.06); }
+  tbody tr.active td { background: rgba(0,150,136,.14); }
+  @media (max-width: 1000px) { #main { flex-direction: column; } #viewer { position: static; flex-basis: auto; width: 100%; } }
 </style>
 </head>
 <body>
@@ -68,17 +83,32 @@
   <button id="cancel" style="display:none">Abbrechen</button></div>
 <div id="error"></div>
 
+<div id="main"><div id="left">
 <div class="tablewrap">
 <table>
   <thead><tr>
     <th><input type="checkbox" id="all" title="alle anpassbaren"></th>
     <th>Objekt</th><th>#</th><th>Ø mm</th><th>Achse</th><th>Art</th><th>Überhang</th>
-    <th>Vorschlag / Grund</th><th>Querschnitt</th>
+    <th>Dachform</th><th>Querschnitt</th>
   </tr></thead>
   <tbody id="rows"><tr><td colspan="9" class="muted">Noch keine Ergebnisse.</td></tr></tbody>
 </table>
 </div>
 <div id="notes" class="small"></div>
+</div>
+<div id="viewer">
+  <div id="vtitle">Vorschau</div>
+  <canvas id="gl"></canvas>
+  <div id="vbar">
+    <button id="vb_before">Vorher</button><button id="vb_after" class="on">Nachher</button>
+    <span style="width:6px"></span>
+    <button id="vb_half" class="on" title="Längs durch die Lochachse aufgeschnitten">Schnitt</button><button id="vb_full">Ganz</button>
+    <button id="vb_reset" title="Ansicht zurücksetzen">⟲</button>
+    <span class="small legend"><i style="background:#ff8a3d"></i>neu<i style="background:#b9bec3"></i>Original<i style="background:#dfe6ee"></i>Ausschnitt</span>
+  </div>
+  <div id="vinfo" class="small">Zeile anklicken, um ein Loch anzusehen. Ziehen: drehen · Rad: zoomen · Doppelklick: zurücksetzen</div>
+</div>
+</div>
 
 <div id="report"></div>
 
@@ -123,7 +153,11 @@ function setBusy(b, text, p) {
 }
 function esc(t) { return String(t ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
 
+const choice = {};   // Schlüssel -> gewählte Form
+function shapeOf(r) { return choice[r.key] || r.shape; }
 function preview(r) {
+  const prof = r.profiles && r.profiles[shapeOf(r)];
+  if (prof) r = Object.assign({}, r, {preview: prof});
   const W = 64, S = 16, cx = W / 2, cy = 40;
   let s = `<svg class="pv" width="${W}" height="60" viewBox="0 0 ${W} 60">`;
   const n = r.preview && r.preview.segments >= 3 ? r.preview.segments : 48;
@@ -143,27 +177,49 @@ function render() {
   tb.innerHTML = rows.map(r => {
     const cb = r.fixable ? `<input type="checkbox" class="sel" data-key="${r.key}" checked>` : "";
     let verdict;
-    if (r.fixable) {
-      verdict = `<span class="ok">${esc(r.shape_label)}</span>` +
-        (r.fallback ? ` <span class="warn">(Fallback: ${r.attempts.filter(a => !a.ok).map(a => esc(a.shape) + " – " + esc(a.reason)).join("; ")})</span>` : "");
+    if (r.fixable && r.options) {
+      const cur = shapeOf(r);
+      verdict = `<select class="shp" data-key="${r.key}">` + r.options.map(o =>
+        `<option value="${o.shape}"${o.shape === cur ? " selected" : ""}${o.ok ? "" : " disabled"}>${esc(o.label)}${o.ok ? "" : " – " + esc(o.why)}</option>`).join("") + `</select>`;
+      const no = r.options.filter(o => !o.ok);
+      if (no.length) verdict += `<span class="why">nicht möglich: ${no.map(o => esc(o.label) + " (" + esc(o.why) + ")").join(", ")}</span>`;
+      if (r.conflict) verdict += `<span class="why warn">Achtung: ${esc(r.conflict)} – wird beim Anpassen neu geprüft</span>`;
+    } else if (r.fixable) {
+      verdict = `<span class="ok">${esc(r.shape_label)}</span>`;
     } else if (r.status === "filtered") {
       verdict = `<span class="muted">gefiltert – ${esc(r.detail)}</span>`;
     } else {
       verdict = `<span class="bad">nicht anpassbar</span> – ${esc(r.detail || r.reason)}`;
+      if (r.options) verdict += `<span class="why">${r.options.map(o => esc(o.label) + ": " + esc(o.why)).join(" · ")}</span>`;
     }
     if (r.status === "error") {
       return `<tr><td></td><td>${esc(r.object)}</td><td colspan="7" class="bad">${esc(r.reason)}</td></tr>`;
     }
-    return `<tr><td>${cb}</td><td>${esc(r.object)}</td><td class="num">${r.hole}</td>
+    return `<tr class="row${r.key === currentKey ? " active" : ""}" data-key="${r.key}"><td>${cb}</td><td>${esc(r.object)}</td><td class="num">${r.hole}</td>
       <td class="num">${r.diameter.toFixed(2)}</td><td>${esc(r.axis)}</td><td>${esc(r.type)}</td>
       <td class="num">${r.overhang.toFixed(0)}°</td><td>${verdict}</td><td>${preview(r)}</td></tr>`;
   }).join("");
+  tb.querySelectorAll("tr.row").forEach(tr => tr.addEventListener("click", (e) => {
+    if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "OPTION") return;
+    requestPreview(tr.dataset.key);
+  }));
+  tb.querySelectorAll("select.shp").forEach(sel => sel.addEventListener("change", () => {
+    choice[sel.dataset.key] = sel.value;
+    const r = rows.find(x => x.key === sel.dataset.key);
+    const cell = sel.closest("tr").lastElementChild; if (r && cell) cell.innerHTML = preview(r);
+    requestPreview(sel.dataset.key);
+  }));
   const notes = new Map();
   for (const r of rows) for (const n of (r.notes || [])) notes.set(r.object + ": " + n, 1);
   $("notes").textContent = [...notes.keys()].join(" · ");
 }
 
-function selection() { return [...document.querySelectorAll("input.sel:checked")].map(e => e.dataset.key); }
+function selection() {
+  return [...document.querySelectorAll("input.sel:checked")].map(e => {
+    const r = rows.find(x => x.key === e.dataset.key);
+    return {key: e.dataset.key, shape: r ? shapeOf(r) : null};
+  });
+}
 
 function showReport(rep, out) {
   const el = $("report"); el.style.display = "block";
@@ -196,11 +252,21 @@ function onMessage(m) {
   if (!m || !m.type) return;
   if (m.type === "status") { setBusy(m.progress !== null, m.text, m.progress); }
   else if (m.type === "results") {
-    rows = m.rows || []; setSettings(m.settings); render(); $("report").style.display = "none";
+    rows = m.rows || []; for (const k in choice) delete choice[k];
+    setSettings(m.settings); render(); $("report").style.display = "none";
     const n = rows.filter(r => r.fixable).length;
     let t = `${m.scope}: ${m.objects} Objekt(e), ${rows.filter(r => r.status !== "error").length} kritische(s) Loch/Löcher, ${n} anpassbar.`;
     if (!m.export_ok) t += " Projekt-Export nicht möglich – Ergebnis wird auf die aktuelle Platte importiert.";
     setBusy(false, t, 1); $("all").checked = true;
+    const first = rows.find(r => r.fixable) || rows.find(r => r.status !== "error");
+    if (first) requestPreview(first.key); else Viewer.clear("Keine Löcher zum Anzeigen.");
+  }
+  else if (m.type === "preview") {
+    if (m.key !== currentKey) return;
+    const rr = rows.find(x => x.key === m.key);
+    if (rr && m.shape && rr.options && shapeOf(rr) !== m.shape) return;   // veraltete Antwort
+    if (m.error) { Viewer.clear(m.error); return; }
+    Viewer.load(m.data);
   }
   else if (m.type === "report") {
     setBusy(false, "Fertig.", 1); showReport(m.report, m.output);
@@ -217,7 +283,146 @@ $("apply").onclick = () => { const sel = selection();
   $("error").textContent = ""; setBusy(true, "Passe an …", null); send({cmd: "apply", selection: sel}); };
 $("cancel").onclick = () => send({cmd: "cancel"});
 $("close").onclick = () => send({cmd: "close"});
+if (INITIAL && INITIAL.mode === "page") $("close").style.display = "none";
 $("all").onchange = (e) => document.querySelectorAll("input.sel").forEach(c => c.checked = e.target.checked);
+
+
+// ------------------------------------------------------------------ 3D-Vorschau
+let currentKey = null;
+function requestPreview(key) {
+  currentKey = key;
+  document.querySelectorAll("tr.row").forEach(tr => tr.classList.toggle("active", tr.dataset.key === key));
+  const r = rows.find(x => x.key === key);
+  $("vtitle").textContent = r ? `${r.object} – Loch ${r.hole} (Ø ${r.diameter.toFixed(2)} mm)` : "Vorschau";
+  Viewer.busy();
+  send({cmd: "preview", key, shape: r && r.options ? shapeOf(r) : null});
+}
+
+const Viewer = (() => {
+  const canvas = $("gl");
+  const COLORS = [[0.73, 0.75, 0.77], [1.0, 0.54, 0.24], [0.87, 0.90, 0.93]];
+  let gl = null, prog = null, buf = null, count = 0, ctx2d = null, tris2d = null;
+  let data = null, mode = "after", variant = "half", yaw = 0, pitch = 0, dist = 10, home = null, R = 5;
+
+  try { gl = canvas.getContext("webgl", {antialias: true}) || canvas.getContext("experimental-webgl"); } catch (e) { gl = null; }
+  if (gl) {
+    const vs = `attribute vec3 p; attribute vec3 n; attribute vec3 c; uniform mat4 mvp; uniform mat3 nm;
+      varying vec3 vn; varying vec3 vc; void main() { vn = nm * n; vc = c; gl_Position = mvp * vec4(p, 1.0); }`;
+    const fs = `precision mediump float; varying vec3 vn; varying vec3 vc;
+      void main() { vec3 N = normalize(vn); if (!gl_FrontFacing) N = -N;
+        float l = 0.38 + 0.62 * max(dot(N, normalize(vec3(0.35, 0.55, 1.0))), 0.0);
+        gl_FragColor = vec4(vc * l, 1.0); }`;
+    const sh = (t, src) => { const o = gl.createShader(t); gl.shaderSource(o, src); gl.compileShader(o); return o; };
+    prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) gl = null;
+  }
+  if (!gl) ctx2d = canvas.getContext("2d");
+
+  // --- Mathe (Spaltenmatrizen wie WebGL)
+  const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+  const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+  const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+  function view() {
+    const eye = [dist*Math.cos(pitch)*Math.cos(yaw), dist*Math.cos(pitch)*Math.sin(yaw), dist*Math.sin(pitch)];
+    const f = norm(sub([0, 0, 0], eye)); let s = cross(f, [0, 0, 1]);
+    if (Math.hypot(...s) < 1e-6) s = [1, 0, 0]; s = norm(s); const u = cross(s, f);
+    return {m: [s[0], u[0], -f[0], 0, s[1], u[1], -f[1], 0, s[2], u[2], -f[2], 0,
+                -dot(s, eye), -dot(u, eye), dot(f, eye), 1], s, u, f};
+  }
+  function persp(aspect) {
+    const fov = 35 * Math.PI / 180, t = 1 / Math.tan(fov / 2), n = dist / 50, fa = dist * 4;
+    return [t/aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, (fa+n)/(n-fa), -1, 0, 0, 2*fa*n/(n-fa), 0];
+  }
+  function mul(a, b) { const o = new Array(16).fill(0);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c*4+r] += a[k*4+r] * b[c*4+k]; return o; }
+
+  function build(mesh) {
+    const P = mesh.pos, T = mesh.tri, C = mesh.cls, nt = C.length;
+    const arr = new Float32Array(nt * 3 * 9); tris2d = [];
+    for (let i = 0; i < nt; i++) {
+      const a = [P[3*T[3*i]], P[3*T[3*i]+1], P[3*T[3*i]+2]], b = [P[3*T[3*i+1]], P[3*T[3*i+1]+1], P[3*T[3*i+1]+2]],
+            c = [P[3*T[3*i+2]], P[3*T[3*i+2]+1], P[3*T[3*i+2]+2]];
+      const n = norm(cross(sub(b, a), sub(c, a))), col = COLORS[C[i]] || COLORS[0];
+      [a, b, c].forEach((v, j) => arr.set([...v, ...n, ...col], (i*3+j)*9));
+      tris2d.push({a, b, c, n, col});
+    }
+    count = nt * 3;
+    if (gl) { if (!buf) buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW); }
+  }
+
+  function draw() {
+    const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+    if (canvas.width !== Math.round(w*dpr) || canvas.height !== Math.round(h*dpr)) { canvas.width = Math.round(w*dpr); canvas.height = Math.round(h*dpr); }
+    const V = view(), Pm = persp(w / Math.max(h, 1)), MVP = mul(Pm, V.m);
+    if (gl) {
+      gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(0.933, 0.945, 0.953, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
+      if (!count) return;
+      gl.useProgram(prog); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      const at = (name, off) => { const l = gl.getAttribLocation(prog, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 3, gl.FLOAT, false, 36, off); };
+      at("p", 0); at("n", 12); at("c", 24);
+      gl.uniformMatrix4fv(gl.getUniformLocation(prog, "mvp"), false, new Float32Array(MVP));
+      const m = V.m; gl.uniformMatrix3fv(gl.getUniformLocation(prog, "nm"), false, new Float32Array([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]));
+      gl.drawArrays(gl.TRIANGLES, 0, count);
+    } else if (ctx2d && tris2d) {   // Fallback ohne WebGL: Maleralgorithmus
+      const W = canvas.width, H = canvas.height; ctx2d.fillStyle = "#eef1f3"; ctx2d.fillRect(0, 0, W, H);
+      const proj = (v) => { const x = MVP[0]*v[0]+MVP[4]*v[1]+MVP[8]*v[2]+MVP[12], y = MVP[1]*v[0]+MVP[5]*v[1]+MVP[9]*v[2]+MVP[13],
+        z = MVP[2]*v[0]+MVP[6]*v[1]+MVP[10]*v[2]+MVP[14], q = MVP[3]*v[0]+MVP[7]*v[1]+MVP[11]*v[2]+MVP[15];
+        return [(x/q*0.5+0.5)*W, (0.5-y/q*0.5)*H, z/q]; };
+      const L = norm([0.35*V.s[0]+0.55*V.u[0]-V.f[0], 0.35*V.s[1]+0.55*V.u[1]-V.f[1], 0.35*V.s[2]+0.55*V.u[2]-V.f[2]]);
+      const list = tris2d.map(t => { const a = proj(t.a), b = proj(t.b), c = proj(t.c); return {a, b, c, z: a[2]+b[2]+c[2], t}; });
+      list.sort((p, q) => q.z - p.z);
+      for (const e of list) { const l = 0.38 + 0.62 * Math.abs(dot(e.t.n, L));
+        ctx2d.fillStyle = `rgb(${e.t.col.map(x => Math.round(255*x*l)).join(",")})`; ctx2d.strokeStyle = ctx2d.fillStyle;
+        ctx2d.beginPath(); ctx2d.moveTo(e.a[0], e.a[1]); ctx2d.lineTo(e.b[0], e.b[1]); ctx2d.lineTo(e.c[0], e.c[1]); ctx2d.closePath(); ctx2d.fill(); ctx2d.stroke(); }
+    }
+  }
+
+  function setHome() {
+    // Ganz: entlang der Achse ins Loch (von der Senkungsseite). Schnitt: von der Schnittseite.
+    const ax = data.axis, up = data.up, sd = data.side, sgn = data.view_from === "lo" ? -1 : 1;
+    const d = variant === "half"
+      ? norm([sd[0] + 0.15*sgn*ax[0] + 0.2*up[0], sd[1] + 0.15*sgn*ax[1] + 0.2*up[1], sd[2] + 0.15*sgn*ax[2] + 0.2*up[2]])
+      : norm([sgn*ax[0] + 0.35*up[0], sgn*ax[1] + 0.35*up[1], sgn*ax[2] + 0.35*up[2]]);
+    const size = variant === "half" ? Math.max(R, 0.55 * (data.length || 2*R)) : R;
+    home = {yaw: Math.atan2(d[1], d[0]), pitch: Math.asin(Math.max(-1, Math.min(1, d[2]))), dist: size / Math.sin(17.5*Math.PI/180) * 1.1};
+    ({yaw, pitch, dist} = home);
+  }
+  function show(rehome) {
+    const state = mode === "after" && data.after ? data.after : data.before;
+    if (rehome) setHome();
+    build(state[variant]); draw();
+    $("vb_after").disabled = !data.after;
+    $("vb_before").classList.toggle("on", state === data.before); $("vb_after").classList.toggle("on", state === data.after);
+    $("vb_half").classList.toggle("on", variant === "half"); $("vb_full").classList.toggle("on", variant === "full");
+    $("vinfo").textContent = (data.after ? (state === data.after ? `Nachher: ${data.shape}. ` : "Vorher (Original). ") : "Nicht anpassbar – nur Original. ")
+      + "Ziehen: drehen · Rad: zoomen · Doppelklick: zurücksetzen";
+  }
+
+  let drag = null;
+  canvas.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener("pointermove", e => { if (!drag) return;
+    yaw -= (e.clientX - drag[0]) * 0.01; pitch = Math.max(-1.55, Math.min(1.55, pitch + (e.clientY - drag[1]) * 0.01));
+    drag = [e.clientX, e.clientY]; draw(); });
+  canvas.addEventListener("pointerup", () => { drag = null; });
+  canvas.addEventListener("wheel", e => { e.preventDefault(); dist *= Math.exp(e.deltaY * 0.0015); dist = Math.max(R*0.4, Math.min(R*20, dist)); draw(); }, {passive: false});
+  canvas.addEventListener("dblclick", () => { if (home) { ({yaw, pitch, dist} = home); draw(); } });
+  window.addEventListener("resize", draw);
+  $("vb_before").onclick = () => { mode = "before"; if (data) show(); };
+  $("vb_after").onclick = () => { mode = "after"; if (data) show(); };
+  $("vb_half").onclick = () => { variant = "half"; if (data) show(true); };
+  $("vb_full").onclick = () => { variant = "full"; if (data) show(true); };
+  $("vb_reset").onclick = () => { if (home) { ({yaw, pitch, dist} = home); draw(); } };
+
+  return {
+    load(d) { data = d; R = d.radius || 5; show(true); },
+    busy() { $("vinfo").textContent = "Lade Vorschau …"; },
+    clear(text) { data = null; count = 0; tris2d = null; draw(); $("vinfo").textContent = text || ""; },
+  };
+})();
 
 if (INITIAL) setSettings(INITIAL.settings);
 setBusy(true, "Exportiere Projekt und analysiere …", null);

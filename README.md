@@ -20,12 +20,14 @@ Getestet gegen OrcaSlicer **2.5.2** (macOS, Python-Plugin-System, gebündeltes C
    War vorher „Hole-Roof-Fixer“ installiert: dieses Plugin deinstallieren (anderer Paketname).
 3. Beim ersten Laden installiert Orca die Abhängigkeiten `numpy` und `manifold3d` (über das
    gebündelte `uv`, einmalig Internet nötig).
-4. Starten: Plugins-Dialog → „Holes Fixer“ → **Run**.
+4. Starten: Reiter **„Holes Fixer“** im Orca-Hauptfenster (neben Vorbereiten/Vorschau).
+   Alternativ wie bisher: Plugins-Dialog → „Holes Fixer“ (Script) → ▶.
 
 ### Berechtigung
 
 | Berechtigung | Wert | Wozu |
 |---|---|---|
+| `threading` | – | Rechen-Thread für den Reiter (Analyse, Vorschau, Anpassen laufen im Hintergrund). |
 | `process` | `['open', '-a', '<OrcaSlicer.app>', '<plugin>/work/<Projektname>_holes fixed.3mf']` | Das erzeugte Projekt an das laufende Orca übergeben (wie OrcaCAD). |
 
 Orca vergleicht Prozessaufrufe exakt, der Dateiname hängt vom Projekt ab. Orca fragt deshalb beim
@@ -39,15 +41,20 @@ Orcas Datenordner und braucht keine Dateiberechtigung.
 
 1. Beim Start exportiert das Plugin das aktuelle Projekt (`Plater.export_3mf_copy`) und
    analysiert die Objekte der **aktuellen Platte** (umschaltbar auf „alle Platten“).
-2. Der Dialog zeigt pro kritischem Loch:
+2. Die Tabelle zeigt pro kritischem Loch:
    - Objekt, Durchmesser, Achsrichtung, Durchgang oder Sackloch mit Tiefe und Überhangwinkel,
-   - die vorgeschlagene Form oder „nicht anpassbar“ mit Grund,
-   - eine kleine Querschnittskizze mit Loch und neuem Dach.
+   - eine **Formauswahl** (Teardrop / gekappt / flach): Jede Form wird für das Loch einzeln geprüft;
+     nicht machbare sind ausgegraut, mit knappem Grund („bricht durch“, „Wand zu dünn“),
+   - eine kleine Querschnittskizze der gewählten Form.
 
-   Alle anpassbaren Löcher sind vorausgewählt.
-3. **Ausgewählte anpassen**: Das Plugin prüft den Platz für jedes Loch noch einmal gegen den
-   Zwischenstand und führt dann die Booleans aus.
-4. **Weg B (Standard):** Es kopiert das Projekt nach `<Projektname>_holes fixed.3mf` (Titel
+   Vorgewählt ist die bevorzugte Form aus den Einstellungen bzw. die nächste machbare. Alle
+   anpassbaren Löcher sind angehakt.
+3. **3D-Vorschau** rechts: Zeile anklicken. Gezeigt wird ein Ausschnitt um das Loch, **Vorher**
+   und **Nachher** (mit der gewählten Form; neue Flächen orange), als **Schnitt** längs durch die
+   Lochachse oder **ganz**. Ziehen dreht, Mausrad zoomt, Doppelklick setzt zurück.
+4. **Ausgewählte anpassen**: Das Plugin prüft den Platz für jedes Loch mit der gewählten Form noch
+   einmal gegen den Zwischenstand (andere neue Dächer) und führt dann die Booleans aus.
+5. **Weg B (Standard):** Es kopiert das Projekt nach `<Projektname>_holes fixed.3mf` (Titel
    ebenso; ungespeichertes Projekt: `Projekt_holes fixed.3mf`) und hängt für **jede Platte, auf der sich ein
    Teil geändert hat, eine Kopie dieser Platte** an („Holes Fixer – Platte n“). Die Kopie enthält
    alle Teile der Quellplatte an derselben Stelle: angepasste mit neuer Geometrie und „(Holes
@@ -58,10 +65,10 @@ Orcas Datenordner und braucht keine Dateiberechtigung.
    - Ist Einzelinstanz an, fragt Orca, ob die Datei als Projekt geöffnet werden soll. Dabei wird
      das offene Projekt ersetzt, der Undo-Verlauf geht verloren, und das Projekt heißt danach
      `<Projektname>_holes fixed`.
-5. **Weg A (Fallback):** Wenn der Export oder der Umbau scheitert, kommen die korrigierten Objekte
+6. **Weg A (Fallback):** Wenn der Export oder der Umbau scheitert, kommen die korrigierten Objekte
    als STL-Dateien auf die aktuelle Platte. Orca bestimmt dann die Position, objektbezogene
    Einstellungen gehen verloren.
-6. Der Abschlussbericht zeigt:
+7. Der Abschlussbericht zeigt:
    - die Zahl der angepassten Löcher je Form, mit Fallbacks,
    - jedes nicht anpassbare Loch mit Grund.
 

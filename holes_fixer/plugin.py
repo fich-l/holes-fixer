@@ -152,7 +152,8 @@ class Session:
                 objs = read_objects(orca.host.model(), indices)
                 self.q.put(("analyse", (objs, scope_text)))
             elif cmd == "preview":
-                self.q.put(("preview", (str(msg.get("key")), msg.get("shape"))))
+                self.q.put(("preview", (str(msg.get("key")), msg.get("shape"),
+                                        "half" if msg.get("variant") == "half" else "full")))
             elif cmd == "apply":
                 self.cancel.clear()
                 self.q.put(("apply", list(msg.get("selection") or [])))
@@ -272,8 +273,8 @@ class Session:
                    "settings": self.settings.to_dict(),
                    "export_ok": self.export_path is not None, "export_error": self.export_error})
 
-    def preview(self, key: str, shape: str | None = None):
-        """3D-Ausschnitt eines Lochs; nachher mit der gewählten Form (sonst dem Vorschlag)."""
+    def preview(self, key: str, shape: str | None = None, variant: str = "full"):
+        """Ganzes Teil vorher/nachher; nachher mit der gewählten Form (sonst dem Vorschlag)."""
         oi, hi = (int(x) for x in key.split(":"))
         an = next((a for a in self.analyses if a.obj.index == oi), None)
         dec = next((d for d in (an.decisions if an else []) if d.hole.index == hi), None)
@@ -283,11 +284,11 @@ class Session:
         opts = an.options.get(hi, {})
         if shape not in opts:
             shape = dec.shape if dec.fixable else next((sh for sh, o in opts.items() if o[0]), None)
-        cache = f"{key}:{shape}"
+        cache = f"{key}:{shape}:{variant}"
         if cache not in self.previews:
             cut = opts[shape][2] if shape in opts and opts[shape][0] else None
             try:
-                data = preview.hole_preview(an.solid, dec.hole, cut)
+                data = preview.hole_preview(an.solid, dec.hole, cut, variant)
             except Exception as exc:  # noqa: BLE001
                 traceback.print_exc()
                 self.post({"type": "preview", "key": key, "shape": shape, "error": f"Vorschau nicht möglich: {exc}"})
@@ -295,7 +296,7 @@ class Session:
             data["label"] = f"{an.obj.name} – Loch {hi}"
             data["shape"] = SHAPE_LABELS.get(shape, "") if cut is not None else ""
             self.previews[cache] = data
-        self.post({"type": "preview", "key": key, "shape": shape, "data": self.previews[cache]})
+        self.post({"type": "preview", "key": key, "shape": shape, "variant": variant, "data": self.previews[cache]})
 
     def apply(self, selection: list):
         """selection: Einträge {"key": "obj:loch", "shape": Form} (oder nur der Schlüssel)."""

@@ -69,6 +69,16 @@ def wait_posts(state, typ, timeout=20):
     raise AssertionError(f"keine Nachricht {typ}: {state.get('page_posts')}")
 
 
+def wait_posts_variant(state, variant, timeout=20):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        for m in state.get("page_posts", []):
+            if m.get("type") == "preview" and m.get("variant") == variant:
+                return m
+        time.sleep(0.02)
+    raise AssertionError(f"keine Vorschau {variant}")
+
+
 def test_tab_flow_with_preview(plugin):
     """Tab: Seite laden, Analyse, 3D-Vorschau (vorher/nachher), Anpassen – mit eigenem Worker."""
     orca, mod, opened = plugin
@@ -82,19 +92,23 @@ def test_tab_flow_with_preview(plugin):
     pv = wait_posts(orca._state, "preview")
     assert pv["key"] == row["key"] and "error" not in pv
     d = pv["data"]
-    assert d["after"] is not None
-    for variant in ("full", "half"):
-        b, a = d["before"][variant], d["after"][variant]
-        assert len(b["cls"]) > 0 and 1 in a["cls"] and 1 not in b["cls"]   # neue Dachflächen markiert
-        assert 2 in b["cls"]                                                 # Ausschnittkanten
-        assert len(b["pos"]) % 3 == 0 and max(b["tri"]) < len(b["pos"]) // 3
+    assert d["after"] is not None and d["variant"] == "full"
+    b, a = d["before"], d["after"]
+    assert 1 in a["cls"] and 1 not in b["cls"]          # neue Dachflächen markiert
+    assert 3 in b["cls"] and 2 not in b["cls"]          # Lochwand markiert, keine Schnittebene
+    assert len(b["pos"]) % 3 == 0 and max(b["tri"]) < len(b["pos"]) // 3
+    obj = orca.host.model().objects()[int(row["key"].split(":")[0])]
+    assert len(b["cls"]) >= len(obj.volumes()[0].mesh().triangles())   # ganzes Teil, kein Ausschnitt
+    page.on_message({"cmd": "preview", "key": row["key"], "variant": "half"})
+    pvh = wait_posts_variant(orca._state, "half")
+    assert 2 in pvh["data"]["before"]["cls"]
     # andere Form wählen: Vorschau passt sich an, Anpassen nutzt sie
     assert [o["shape"] for o in row["options"] if o["ok"]] == ["teardrop", "capped", "flat"]
     orca._state["page_posts"].clear()
     page.on_message({"cmd": "preview", "key": row["key"], "shape": "flat"})
     pv2 = wait_posts(orca._state, "preview")
     assert pv2["shape"] == "flat" and pv2["data"]["shape"] == "Flaches Dach"
-    assert pv2["data"]["after"]["full"]["pos"] != d["after"]["full"]["pos"]
+    assert pv2["data"]["after"]["pos"] != d["after"]["pos"]
     page.on_message({"cmd": "apply", "selection": [{"key": row["key"], "shape": "flat"}]})
     rep = wait_posts(orca._state, "report")
     assert rep["output"]["method"] == "B"

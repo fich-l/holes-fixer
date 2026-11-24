@@ -5,3 +5,6 @@ __pycache__/
 # große Binärdateien der Referenz-Plugins
 reference_plugins/bumpmesh/*.whl
 reference_plugins/bumpmesh/whl_extracted/rt/rt/t/
+build/
+dist/
+*.egg-info/

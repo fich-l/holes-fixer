@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hole_roof_fixer"
+version = "0.1.0"
+description = "Hole Roof Fixer: formt kritisch überhängende Lochdecken in druckbare Dächer um (Teardrop, gekappt, flach)."
+authors = [{ name = "Hole Roof Fixer" }]
+requires-python = ">=3.12"
+dependencies = ["numpy", "manifold3d"]
+
+[tool.setuptools]
+packages = ["hole_roof_fixer"]
+
+[tool.setuptools.package-data]
+hole_roof_fixer = ["ui/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

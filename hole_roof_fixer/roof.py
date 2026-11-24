@@ -1,0 +1,259 @@
+"""Dachformen, Platzprüfung und Mesh-Boolean (manifold3d).
+
+Querschnitt-Koordinaten eines Lochs: x = hole.side, y = hole.up (Projektion von +Z),
+z = hole.axis. Der Ursprung liegt auf der Lochachse.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import manifold3d as mf
+import numpy as np
+
+from . import detect, meshutil
+from .settings import SHAPE_LABELS, Settings
+
+CIRCLE_SEGMENTS = 256
+END_MARGIN_MM = 1.0          # Überstand des Schnittkörpers an offenen Enden
+REASON_BREAKTHROUGH = "Durchbruch"
+REASON_WALL = "Wandstärke"
+REASON_UNCERTAIN = "unsichere Erkennung"
+
+
+# ---------------------------------------------------------------- 2D-Profile
+
+def _hull(points: np.ndarray) -> np.ndarray:
+    """Konvexe Hülle (gegen den Uhrzeigersinn), Andrew's monotone chain."""
+    pts = np.unique(np.round(points, 9), axis=0)
+    pts = pts[np.lexsort((pts[:, 1], pts[:, 0]))]
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower: list = []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    upper: list = []
+    for p in pts[::-1]:
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return np.array(lower[:-1] + upper[:-1])
+
+
+def _clip_below(poly: np.ndarray, y_max: float) -> np.ndarray:
+    """Konvexes Polygon auf y <= y_max beschneiden."""
+    out = []
+    n = len(poly)
+    for i in range(n):
+        p, q = poly[i], poly[(i + 1) % n]
+        pin, qin = p[1] <= y_max, q[1] <= y_max
+        if pin:
+            out.append(p)
+        if pin != qin:
+            t = (y_max - p[1]) / (q[1] - p[1])
+            out.append(p + t * (q - p))
+    return np.array(out)
+
+
+def _circle(r: float, n: int = CIRCLE_SEGMENTS) -> np.ndarray:
+    a = np.linspace(0, 2 * math.pi, n, endpoint=False)
+    return np.stack([r * np.cos(a), r * np.sin(a)], axis=1)
+
+
+def roof_profile(shape: str, r: float, theta_deg: float, cap_height: float) -> np.ndarray | None:
+    """Schnittprofil (obere Lochhälfte + Dach) oder None, wenn die Form hier nichts Neues bringt."""
+    theta = math.radians(theta_deg)
+    delta = max(0.02, 0.03 * r)
+    if shape == "flat":
+        y0 = -delta
+        extra = np.array([[-r, r], [r, r]])
+    else:
+        y0 = r * math.sin(theta) - delta
+        apex = r / math.sin(theta)
+        extra = np.array([[0.0, apex]])
+    circ = _circle(r)
+    arc = circ[circ[:, 1] >= y0]
+    xe = math.sqrt(max(r * r - y0 * y0, 0.0))
+    poly = _hull(np.vstack([arc, [[-xe, y0], [xe, y0]], extra]))
+    if shape == "capped":
+        y_cap = r + cap_height
+        if y_cap >= extra[0, 1] - 1e-6:
+            return None
+        poly = _clip_below(poly, y_cap)
+    return poly
+
+
+# ---------------------------------------------------------------- 3D-Körper
+
+def _frame(hole: detect.Hole, t0: float) -> np.ndarray:
+    m = np.zeros((3, 4))
+    m[:, 0] = hole.side
+    m[:, 1] = hole.up
+    m[:, 2] = hole.axis
+    m[:, 3] = hole.point(t0)
+    return m
+
+
+def _prism(cs: mf.CrossSection, hole: detect.Hole, t0: float, t1: float) -> mf.Manifold:
+    if t1 - t0 <= 1e-6 or cs.is_empty():
+        return mf.Manifold()
+    return mf.Manifold.extrude(cs, t1 - t0).transform(_frame(hole, t0))
+
+
+def _disk(r: float) -> mf.CrossSection:
+    return mf.CrossSection([_circle(r * 1.0005)])
+
+
+def _vol(m: mf.Manifold) -> float:
+    return 0.0 if m.is_empty() else float(m.volume())
+
+
+def _tol(ref: float) -> float:
+    return 1e-3 + 1e-3 * ref
+
+
+@dataclass
+class Attempt:
+    shape: str
+    ok: bool
+    reason: str = ""
+
+
+@dataclass
+class Decision:
+    hole: detect.Hole
+    fixable: bool
+    shape: str | None = None          # verwendete Form
+    attempts: list[Attempt] = field(default_factory=list)
+    reason: str = ""                  # Grund, falls nicht anpassbar
+    detail: str = ""
+    cut: mf.Manifold | None = None    # Schnittkörper in Weltkoordinaten
+
+    @property
+    def fallback(self) -> bool:
+        return self.fixable and len(self.attempts) > 1
+
+    @property
+    def shape_label(self) -> str:
+        return SHAPE_LABELS.get(self.shape or "", "")
+
+
+def _check_range(hole: detect.Hole, poly: np.ndarray) -> tuple[float, float]:
+    """Axialer Prüfbereich: an offenen Enden ohne die (ggf. schräge) Austrittszone.
+
+    Dort ragt der Dachkörper zwangsläufig ins Freie, das ist kein Durchbruch."""
+    reach = float(np.max(np.hypot(poly[:, 0], poly[:, 1]))) / hole.radius
+    lo, hi = hole.t_lo, hole.t_hi
+    if hole.open_lo:
+        lo = hole.end_lo + (hole.end_lo - hole.t_lo) * (reach - 1.0) + 0.05
+    if hole.open_hi:
+        hi = hole.end_hi - (hole.t_hi - hole.end_hi) * (reach - 1.0) - 0.05
+    if hi - lo < 0.1:
+        mid = 0.5 * (hole.end_lo + hole.end_hi)
+        lo, hi = mid - 0.05, mid + 0.05
+    return lo, hi
+
+
+def _blockers(escape: mf.Manifold, others: list[tuple[str, mf.Manifold]]) -> str:
+    for name, body in others:
+        if _vol(escape ^ body) > 1e-4:
+            return name
+    return ""
+
+
+def plan_holes(solid: mf.Manifold, holes: list[detect.Hole], settings: Settings,
+               selected: set[int] | None = None, progress=None) -> tuple[list[Decision], mf.Manifold]:
+    """Löcher nacheinander prüfen und anpassen; Ergebnis ist (Entscheidungen, neuer Körper).
+
+    selected: Indizes (hole.index) der anzupassenden Löcher; None = alle Kandidaten.
+    """
+    decisions: list[Decision] = []
+    current = solid
+    w = settings.min_wall_mm
+    theta = settings.max_overhang_deg
+    # Volumen der vorhandenen Löcher für Grund-Angaben ("in Loch #k")
+    hole_bodies = []
+    for h in holes:
+        disk = _disk(h.radius)
+        hole_bodies.append((f"Loch #{h.index}", _prism(disk, h, h.t_lo, h.t_hi)))
+    roof_bodies: list[tuple[str, mf.Manifold]] = []
+
+    todo = [h for h in holes]
+    for k, hole in enumerate(todo):
+        if progress is not None:
+            progress(k, len(todo), hole)
+        if hole.status == detect.STATUS_FILTERED:
+            decisions.append(Decision(hole, False, reason="gefiltert", detail=hole.reason))
+            continue
+        if hole.status == detect.STATUS_UNCERTAIN:
+            decisions.append(Decision(hole, False, reason=REASON_UNCERTAIN, detail=hole.reason))
+            continue
+        if selected is not None and hole.index not in selected:
+            decisions.append(Decision(hole, False, reason="nicht ausgewählt"))
+            continue
+
+        disk = _disk(hole.radius)
+        decision = Decision(hole, False)
+        others = [b for b in hole_bodies if b[0] != f"Loch #{hole.index}"] + roof_bodies
+        for shape in settings.shape_chain():
+            poly = roof_profile(shape, hole.radius, theta, settings.cap_height_mm)
+            if poly is None:
+                continue
+            cut_cs = mf.CrossSection([poly])
+            roof_cs = cut_cs - disk
+            lo, hi = hole.t_lo, hole.t_hi
+            c_lo, c_hi = _check_range(hole, poly)
+            roof = _prism(roof_cs, hole, c_lo, c_hi)
+            escape = roof - current
+            if _vol(escape) > _tol(_vol(roof)):
+                where = _blockers(escape, others)
+                decision.attempts.append(Attempt(shape, False, REASON_BREAKTHROUGH + (f" in {where}" if where else " nach außen")))
+                continue
+            if w > 0:
+                band_cs = roof_cs.offset(w, mf.JoinType.Round, 2.0, 64) - disk
+                band = _prism(band_cs, hole, c_lo, c_hi)
+                thin = band - current
+                if _vol(thin) > _tol(_vol(band)):
+                    where = _blockers(thin, others)
+                    decision.attempts.append(Attempt(shape, False, REASON_WALL + (f" zu {where}" if where else " zur Außenfläche")))
+                    continue
+            # Schnittkörper an freien Enden etwas verlängern (sauberer Austritt)
+            ext_lo = _prism(cut_cs, hole, lo - END_MARGIN_MM, lo)
+            ext_hi = _prism(cut_cs, hole, hi, hi + END_MARGIN_MM)
+            t0 = lo - END_MARGIN_MM if _vol(ext_lo ^ current) < _tol(0) else lo
+            t1 = hi + END_MARGIN_MM if _vol(ext_hi ^ current) < _tol(0) else hi
+            cut = _prism(cut_cs, hole, t0, t1)
+            current = current - cut
+            decision.fixable = True
+            decision.shape = shape
+            decision.cut = cut
+            decision.attempts.append(Attempt(shape, True))
+            roof_bodies.append((f"Dach von Loch #{hole.index}", _prism(roof_cs, hole, lo, hi)))
+            break
+        if not decision.fixable:
+            last = decision.attempts[-1] if decision.attempts else None
+            reason = last.reason if last else "keine Form möglich"
+            decision.reason = reason.split(" ")[0]
+            decision.detail = reason
+        decisions.append(decision)
+    return decisions, current
+
+
+def apply_cuts_to_mesh(v: np.ndarray, f: np.ndarray, cuts: list[mf.Manifold]) -> tuple[np.ndarray, np.ndarray]:
+    """Schnittkörper (gleiches Koordinatensystem wie v) von einem Mesh abziehen."""
+    body = meshutil.to_manifold(v, f)
+    if body.status() != mf.Error.NoError or body.is_empty():
+        raise ValueError("Mesh ist nicht geschlossen/manifold")
+    for c in cuts:
+        body = body - c
+    return meshutil.from_manifold(body)
+
+
+def transform_manifold(m: mf.Manifold, m4: np.ndarray) -> mf.Manifold:
+    return m.transform(np.asarray(m4, dtype=np.float64)[:3, :4])

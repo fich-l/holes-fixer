@@ -98,3 +98,15 @@ def test_multiple_holes():
         - b.cylinder(np.array([10, 15, 15.0]), np.array([0, 1.0, 0]), 2.5, 60)
     hs = holes_of(m)
     assert sorted(round(h.diameter, 2) for h in hs) == [4.0, 5.0, 6.0]
+
+
+def test_countersunk_hole_found():
+    """Zylinder geht über 45° in die Senkung über -> verschmilzt zu einer glatten Region."""
+    hs = holes_of(b.plate_with_countersunk_hole())
+    assert len(hs) == 1
+    h = hs[0]
+    assert h.status == detect.STATUS_CANDIDATE
+    assert h.diameter == pytest.approx(4.5, rel=1e-3)
+    assert abs(h.axis[0]) == pytest.approx(1.0, abs=1e-6)
+    assert h.depth == pytest.approx(4.0 - 2.25, abs=0.05)
+    assert h.open_lo and h.open_hi

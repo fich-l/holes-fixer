@@ -59,3 +59,14 @@ def boss_on_box():
     base = box((40, 30, 10))
     peg = cylinder(np.array([20, 15, 15]), np.array([1.0, 0, 0]), 3.0, 30.0, 48)  # liegender Zylinder
     return base + peg
+
+
+def plate_with_countersunk_hole(thickness=4.0, radius=2.25, head_radius=4.5, segments=48):
+    """Senkrechte Wand (Dicke entlang x) mit waagerechtem Senkkopfloch wie bei Wandhaltern:
+    kurzer Zylinder, der über eine flache 45°-Kante in die Senkung übergeht."""
+    plate = box((thickness, 30.0, 30.0))
+    hole = cylinder(np.array([thickness / 2, 15, 15]), np.array([1.0, 0, 0]), radius, thickness + 2, segments)
+    sink_h = head_radius - radius
+    cone = mf.Manifold.cylinder(sink_h + 1.0, head_radius + 1.0, radius, segments, False)
+    cone = cone.transform(np.hstack([_rot_to(np.array([1.0, 0, 0])), np.array([[-1.0], [15], [15]])]))
+    return plate - hole - cone

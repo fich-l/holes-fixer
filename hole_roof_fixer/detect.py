@@ -110,14 +110,62 @@ def _fit_circle(x: np.ndarray, y: np.ndarray) -> tuple[float, float, float, floa
     return float(cx), float(cy), r, residual
 
 
-def _refined_regions(n: np.ndarray, area: np.ndarray, faces: np.ndarray, adj: dict[int, list[int]]):
-    """Region solange von achsparallelen Normalen befreien und neu zerlegen, bis stabil."""
+def _crease_axes(v: np.ndarray, faces: np.ndarray, crease_edges: np.ndarray,
+                 crease_faces: np.ndarray, max_axes: int = 8) -> list[np.ndarray]:
+    """Achskandidaten aus den Knickkanten einer Region.
+
+    Bei einem facettierten Zylinder laufen die Knickkanten zwischen den Segmenten parallel zur
+    Achse. Das trägt auch dann, wenn der Zylinder über eine flache Kante (z. B. 45°-Senkung)
+    mit Nachbarflächen zu einer Region verschmolzen ist und die Normalen-PCA danebenliegt."""
+    if len(crease_edges) == 0:
+        return []
+    inside = np.isin(crease_faces, faces).all(axis=1)
+    e = crease_edges[inside]
+    if len(e) < 4:
+        return []
+    d = v[e[:, 1]] - v[e[:, 0]]
+    length = np.linalg.norm(d, axis=1)
+    ok = length > 1e-9
+    d, length = d[ok] / length[ok, None], length[ok]
+    cos_same = math.cos(math.radians(5.0))
+    axes = []
+    left = np.ones(len(d), bool)
+    while left.sum() >= 4 and len(axes) < max_axes:
+        sim = np.abs(d[left] @ d[left].T) > cos_same
+        support = sim.astype(float) @ length[left]
+        best = int(np.argmax(support))
+        members = sim[best]
+        if members.sum() < 4:
+            break
+        group = d[left][members]
+        group = group * np.sign(group @ group[0])[:, None]
+        axis = group.mean(axis=0)
+        axes.append(axis / np.linalg.norm(axis))
+        left[np.nonzero(left)[0][members]] = False
+    return axes
+
+
+def _refined_regions(n: np.ndarray, area: np.ndarray, faces: np.ndarray, adj: dict[int, list[int]],
+                     extra_axes: list[np.ndarray] = ()):
+    """Region solange von achsparallelen Normalen befreien und neu zerlegen, bis stabil.
+
+    `extra_axes` sind zusätzliche Achskandidaten (aus Knickkanten); für jeden wird die Region
+    auf die dazu senkrechten Facetten reduziert und separat weiterverfolgt."""
     cos_tol = math.sin(math.radians(AXIAL_NORMAL_TOL_DEG))
     stack = [(faces, 0)]
+    for axis in extra_axes:
+        keep = np.abs(n[faces] @ axis) < cos_tol
+        if keep.any() and not keep.all():
+            stack.extend((comp, 1) for comp in _split(faces[keep], adj))
+    seen: set[tuple[int, ...]] = set()
     while stack:
         idx, depth = stack.pop()
         if len(idx) < 4 or depth > 6:
             continue
+        key = tuple(idx.tolist())
+        if key in seen:
+            continue
+        seen.add(key)
         axis, vals = _axis_from_normals(n[idx], area[idx])
         total = float(vals.sum())
         if total <= 0 or vals[1] < 0.05 * total:
@@ -156,10 +204,12 @@ def detect_holes(v: np.ndarray, f: np.ndarray, settings: Settings) -> list[Hole]
         return []
     n, area = meshutil.face_normals(v, f)
     valid = area > 1e-12
-    pairs, _ = meshutil.edge_face_pairs(f)
+    pairs, edges = meshutil.edge_face_pairs(f)
     dots = np.einsum("ij,ij->i", n[pairs[:, 0]], n[pairs[:, 1]])
     smooth = (dots > math.cos(math.radians(SMOOTH_CREASE_DEG))) & valid[pairs[:, 0]] & valid[pairs[:, 1]]
     sp = pairs[smooth]
+    creased = smooth & (dots < math.cos(math.radians(2.0)))
+    crease_faces, crease_edges = pairs[creased], edges[creased]
 
     adj: dict[int, list[int]] = {}
     for a, b in sp.tolist():
@@ -177,10 +227,12 @@ def detect_holes(v: np.ndarray, f: np.ndarray, settings: Settings) -> list[Hole]
         region = region[valid[region]]
         if len(region) < 4:
             continue
-        for idx, axis in _refined_regions(n, area, region, adj):
+        extra = _crease_axes(v, region, crease_edges, crease_faces)
+        for idx, axis in _refined_regions(n, area, region, adj, extra):
             hole = _analyse_region(v, f, n, area, idx, axis, threshold)
             if hole is not None:
                 holes.append(hole)
+    holes = _dedupe(holes)
 
     # Enden bestimmen (Punkt-in-Körper-Test) und Filter anwenden
     for hole in holes:
@@ -196,6 +248,21 @@ def detect_holes(v: np.ndarray, f: np.ndarray, settings: Settings) -> list[Hole]
     for i, hole in enumerate(holes, 1):
         hole.index = i
     return holes
+
+
+def _dedupe(holes: list[Hole]) -> list[Hole]:
+    """Löcher mit überlappenden Facetten nur einmal behalten (das größere / sicherere)."""
+    rank = {STATUS_CANDIDATE: 0, STATUS_UNCERTAIN: 1}
+    holes = sorted(holes, key=lambda h: (rank.get(h.status, 2), -len(h.face_ids)))
+    used: set[int] = set()
+    out = []
+    for h in holes:
+        ids = set(h.face_ids.tolist())
+        if ids & used:
+            continue
+        used |= ids
+        out.append(h)
+    return out
 
 
 def _analyse_region(v, f, n, area, idx, axis, threshold_deg) -> Hole | None:

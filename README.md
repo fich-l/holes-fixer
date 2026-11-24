@@ -76,6 +76,8 @@ fragt Orca einmal nach dem genauen `open`-Aufruf.
   - Dreiecke, deren Normalen weniger als 50° auseinanderliegen, werden zu Regionen verbunden.
   - Die Achse ist der kleinste Eigenvektor der Normalen-Kovarianz. Das Plugin entfernt iterativ
     Dreiecke, die entlang der Achse zeigen.
+  - Zusätzlich liefern die Knickkanten zwischen den Facetten Achskandidaten. So werden auch
+    Löcher gefunden, die über eine flache Kante (z. B. 45°-Senkung) mit Nachbarflächen verschmolzen sind.
   - Danach folgen ein Kreisfit und die Unterscheidung konkav (Loch) / konvex (Zapfen).
   - Ob ein Loch kritisch ist, ergibt sich aus den echten Facettennormalen.
   - Ob ein Ende offen ist, klärt ein Punkt-in-Körper-Test.

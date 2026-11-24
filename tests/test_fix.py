@@ -191,3 +191,10 @@ def test_profiles():
     assert tear[:, 1].max() == pytest.approx(3 * np.sqrt(2))
     cap = roof.roof_profile("capped", 3.0, 45.0, 0.5)
     assert cap[:, 1].max() == pytest.approx(3.5)
+
+
+def test_countersunk_hole_gets_teardrop():
+    m = b.plate_with_countersunk_hole()
+    an, res = analyse_apply(m)
+    assert [(d.fixable, d.shape) for d in res.decisions] == [(True, "teardrop")]
+    check_result(m, res)

@@ -84,13 +84,13 @@ def world_solid(obj: ObjectInput) -> tuple[mf.Manifold, np.ndarray, np.ndarray]:
         v, f = meshutil.transform_mesh(obj.part_to_world(part), part.vertices, part.triangles)
         m = meshutil.to_manifold(v, f)
         if m.status() != mf.Error.NoError or m.is_empty():
-            raise ValueError(f"Teil '{part.name}' ist kein geschlossenes Mesh (in Orca reparieren)")
+            raise ValueError(f"Part '{part.name}' is not a closed mesh (repair it in Orca)")
         solid = m if solid is None else solid + m
         vs.append(v)
         fs.append(f + off)
         off += len(v)
     if solid is None:
-        raise ValueError("Objekt hat keine Modellteile")
+        raise ValueError("Object has no model parts")
     if len(obj.parts) == 1:
         return solid, vs[0], fs[0]
     v, f = meshutil.from_manifold(solid)
@@ -135,11 +135,11 @@ def apply_object(an: ObjectAnalysis, settings: Settings, selected: set[int],
 
     shapes: je Loch die gewählte Form; ohne Angabe gilt die Kette aus den Einstellungen."""
     if an.solid is None:
-        raise ValueError(an.error or "Objekt nicht analysiert")
+        raise ValueError(an.error or "Object not analysed")
     decisions, _ = roof.plan_holes(an.solid, an.holes, settings, selected=selected, shape_override=shapes)
     # nicht ausgewählte, ohnehin nicht anpassbare Löcher behalten ihren Grund aus der Analyse
     before = {d.hole.index: d for d in an.decisions}
-    decisions = [before[d.hole.index] if (d.reason == "nicht ausgewählt" and d.hole.index in before
+    decisions = [before[d.hole.index] if (d.reason == "not selected" and d.hole.index in before
                                           and not before[d.hole.index].fixable) else d for d in decisions]
     cuts = [d.cut for d in decisions if d.fixable and d.cut is not None]
     parts: list[PartResult] = []

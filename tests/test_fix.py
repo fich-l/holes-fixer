@@ -126,7 +126,7 @@ def test_hole_too_close_to_top_not_fixable():
     an, res = analyse_apply(m)
     d = res.decisions[0]
     # Loch ragt oben schon aus dem Block: keine Decke, nichts zu tun
-    assert not d.fixable and d.detail == "oben offen – kein Dach nötig"
+    assert not d.fixable and d.detail == "Open at the top, no roof needed"
     assert not res.changed
 
 
@@ -157,7 +157,7 @@ def test_breakthrough_in_the_middle_is_rejected():
     m = (b.box((30.0, 30.0, 30.0)) - groove) - b.cylinder(np.array([15, 15, 15.0]), np.array([0, 1.0, 0]), 3.0, 40)
     an = pipeline.analyse_object(make_obj(m), Settings())
     opts = an.options[an.holes[0].index]
-    assert not opts["teardrop"][0] and roof.short_reason(opts["teardrop"][1]) == "bricht durch"
+    assert not opts["teardrop"][0] and roof.short_reason(opts["teardrop"][1]) == "breaks through"
 
 
 def test_two_stacked_holes_wall_check():
@@ -166,7 +166,7 @@ def test_two_stacked_holes_wall_check():
     an, res = analyse_apply(m)
     lower = next(d for d in res.decisions if d.hole.center[2] < 12)
     assert lower.attempts[0].ok is False and lower.attempts[0].reason.startswith(roof.REASON_WALL)
-    assert "Loch #" in lower.attempts[0].reason
+    assert "hole #" in lower.attempts[0].reason
     check_result(m, res)
 
 
@@ -184,7 +184,7 @@ def test_new_roofs_checked_against_intermediate_state():
     decisions, _ = roof.plan_holes(meshutil.to_manifold(v, f), [h1, h2], s)
     assert decisions[0].fixable
     assert not decisions[1].fixable
-    assert "Dach von Loch #1" in decisions[1].attempts[0].reason
+    assert "roof of hole #1" in decisions[1].attempts[0].reason
 
 
 def test_wall_setting_changes_result():
@@ -206,7 +206,7 @@ def test_unselected_hole_unchanged():
     m = b.box_with_hole()
     an, res = analyse_apply(m, select=set())
     assert not res.changed
-    assert res.decisions[0].reason == "nicht ausgewählt"
+    assert res.decisions[0].reason == "not selected"
 
 
 def test_coarse_hole_fixed():
@@ -271,7 +271,7 @@ def test_shape_options_with_short_reasons():
     assert {k: v[0] for k, v in opts.items()} == {"teardrop": False, "capped": False, "flat": True}
     row = report.hole_rows([an], Settings())[0]
     whys = {o["shape"]: o["why"] for o in row["options"]}
-    assert whys["teardrop"] in ("bricht durch", "Wand zu dünn") and whys["flat"] == ""
+    assert whys["teardrop"] in ("breaks through", "wall too thin") and whys["flat"] == ""
     assert set(row["profiles"]) == {"flat"}
 
 
@@ -293,7 +293,7 @@ def test_open_cradle_is_not_a_hole_to_fix():
     """Lagerschale / U-Nut (oben offen): wird erkannt, aber als „oben offen“ ausgeklammert."""
     m = b.box((30.0, 30.0, 20.0)) - b.cylinder(np.array([15, 15, 18.0]), np.array([0, 1.0, 0]), 5.0, 40)
     an = pipeline.analyse_object(make_obj(m), Settings())
-    assert [(h.status, h.reason) for h in an.holes] in ([], [("filtered", "oben offen – kein Dach nötig")])
+    assert [(h.status, h.reason) for h in an.holes] in ([], [("filtered", "Open at the top, no roof needed")])
 
 
 def test_large_inner_fillet_is_not_a_hole():

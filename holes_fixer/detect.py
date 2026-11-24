@@ -31,7 +31,7 @@ MAX_FIT_RESIDUAL = 0.03       # relativer RMS-Fehler des Kreisfits
 STATUS_CANDIDATE = "candidate"   # kritisch, Form wird geprüft
 STATUS_UNCERTAIN = "uncertain"   # kritisch, aber Erkennung unsicher
 STATUS_FILTERED = "filtered"     # kritisch, aber ausgeschlossen (Durchmesserfilter, oben offen)
-REASON_OPEN_TOP = "oben offen – kein Dach nötig"
+REASON_OPEN_TOP = "Open at the top, no roof needed"
 MAX_NONHOLE_RESIDUAL = 3 * 0.03  # darüber ist die Fläche kein Loch (z. B. große Innenrundung)
 
 
@@ -262,9 +262,9 @@ def detect_holes(v: np.ndarray, f: np.ndarray, settings: Settings) -> list[Hole]
         if hole.status == STATUS_CANDIDATE:
             d = hole.diameter
             if settings.min_diameter_enabled and d < settings.min_diameter_mm - 1e-9:
-                hole.status, hole.reason = STATUS_FILTERED, f"Durchmesser unter {settings.min_diameter_mm:g} mm"
+                hole.status, hole.reason = STATUS_FILTERED, f"Diameter below {settings.min_diameter_mm:g} mm"
             elif settings.max_diameter_enabled and d > settings.max_diameter_mm + 1e-9:
-                hole.status, hole.reason = STATUS_FILTERED, f"Durchmesser über {settings.max_diameter_mm:g} mm"
+                hole.status, hole.reason = STATUS_FILTERED, f"Diameter above {settings.max_diameter_mm:g} mm"
 
     holes.sort(key=lambda h: (-h.center[2], h.center[0], h.center[1]))
     for i, hole in enumerate(holes, 1):
@@ -512,11 +512,11 @@ def _analyse_region(v, f, n, area, idx, axis, threshold_deg) -> Hole | None:
     if residual > MAX_NONHOLE_RESIDUAL:
         return None  # deutlich nicht kreisförmig: kein Loch
     if concave < 0.9:
-        hole.status, hole.reason = STATUS_UNCERTAIN, "unsichere Erkennung (Fläche teils konvex)"
+        hole.status, hole.reason = STATUS_UNCERTAIN, "Uncertain detection (surface partly convex)"
     elif residual > MAX_FIT_RESIDUAL:
-        hole.status, hole.reason = STATUS_UNCERTAIN, "unsichere Erkennung (Querschnitt nicht kreisförmig)"
+        hole.status, hole.reason = STATUS_UNCERTAIN, "Uncertain detection (cross-section not circular)"
     elif arc < 360.0:
-        hole.status, hole.reason = STATUS_UNCERTAIN, f"unsichere Erkennung (nur {arc:.0f}° Lochwand gefunden)"
+        hole.status, hole.reason = STATUS_UNCERTAIN, f"Uncertain detection (only {arc:.0f}° of hole wall found)"
     elif hole.depth < 1e-3:
         return None
     return hole

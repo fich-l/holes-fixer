@@ -69,7 +69,7 @@ def _bed_size(project_settings: bytes) -> tuple[float, float]:
         cfg = json.loads(project_settings.decode("utf-8"))
         pts = [tuple(float(c) for c in p.split("x")) for p in cfg["printable_area"]]
     except Exception as exc:  # noqa: BLE001
-        raise ProjectEditError(f"Bettgröße nicht lesbar ({exc})") from exc
+        raise ProjectEditError(f"Cannot read the bed size ({exc})") from exc
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
     return max(xs) - min(xs), max(ys) - min(ys)
 
@@ -152,7 +152,7 @@ def add_plates_with_objects(src: str, dst: str, expected_objects: int, new_objec
         data = {n: zin.read(n) for n in names}
     for need in (MODEL_PATH, SETTINGS_PATH, PROJECT_PATH):
         if need not in data:
-            raise ProjectEditError(f"{need} fehlt im exportierten Projekt")
+            raise ProjectEditError(f"{need} missing from the exported project")
 
     model = data[MODEL_PATH].decode("utf-8")
     settings = data[SETTINGS_PATH].decode("utf-8")
@@ -162,11 +162,11 @@ def add_plates_with_objects(src: str, dst: str, expected_objects: int, new_objec
     res_start = model.find("<resources>")
     res_end = model.find("</resources>")
     if res_start < 0 or res_end < 0:
-        raise ProjectEditError("<resources> nicht gefunden")
+        raise ProjectEditError("<resources> not found")
     wrappers = [(int(m.group(1)), m.group(0)) for m in _OBJECT_RE.finditer(model, res_start, res_end)
                 if "<components>" in m.group(2)]
     if len(wrappers) != expected_objects:
-        raise ProjectEditError(f"Projekt enthält {len(wrappers)} Objekte, Orca meldet {expected_objects}")
+        raise ProjectEditError(f"Project has {len(wrappers)} objects, Orca reports {expected_objects}")
     index_of = {wid: i for i, (wid, _) in enumerate(wrappers)}
 
     all_ids = [int(x) for x in re.findall(r'<object\b[^>]*\bid="(\d+)"', model)]
@@ -179,7 +179,7 @@ def add_plates_with_objects(src: str, dst: str, expected_objects: int, new_objec
     plate_blocks = re.findall(r"<plate>(.*?)</plate>", settings, re.S)
     plate_count = len(plate_blocks)
     if plate_count < 1:
-        raise ProjectEditError("keine Platte im Projekt gefunden")
+        raise ProjectEditError("No plate found in the project")
     membership: dict[tuple[int, int], int] = {}
     for p_idx, block in enumerate(plate_blocks):
         for inst in re.findall(r"<model_instance>(.*?)</model_instance>", block, re.S):
@@ -191,7 +191,7 @@ def add_plates_with_objects(src: str, dst: str, expected_objects: int, new_objec
     changed: dict[int, NewObject] = {}
     for nobj in new_objects:
         if not 0 <= nobj.source_index < len(wrappers):
-            raise ProjectEditError("Objektindex außerhalb des Projekts")
+            raise ProjectEditError("Object index outside the project")
         changed[nobj.source_index] = nobj
 
     # ---- Build-Items
@@ -213,10 +213,10 @@ def add_plates_with_objects(src: str, dst: str, expected_objects: int, new_objec
     source_plates = sorted({membership[key] for key in item_tags
                             if key[0] in index_of and index_of[key[0]] in changed and key in membership})
     if not source_plates:
-        raise ProjectEditError("geänderte Objekte liegen auf keiner Platte")
+        raise ProjectEditError("Modified objects are not on any plate")
     total = plate_count + len(source_plates)
     if total > MAX_PLATES:
-        raise ProjectEditError("maximale Plattenanzahl erreicht")
+        raise ProjectEditError("Maximum number of plates reached")
     bed_w, bed_d = _bed_size(data[PROJECT_PATH])
     sx, sy = bed_w * (1 + PLATE_GAP), bed_d * (1 + PLATE_GAP)
     cols_old, cols_new = column_count(plate_count), column_count(total)
@@ -252,7 +252,7 @@ def add_plates_with_objects(src: str, dst: str, expected_objects: int, new_objec
         src_id, src_xml = wrappers[obj_index]
         comps = _COMPONENT_RE.findall(src_xml)
         if nobj is not None and len(comps) != nobj.volume_count:
-            raise ProjectEditError(f"Objekt {obj_index + 1}: {len(comps)} Komponenten, erwartet {nobj.volume_count}")
+            raise ProjectEditError(f"Object {obj_index + 1}: {len(comps)} components, expected {nobj.volume_count}")
         wrapper_id = next_id
         next_id += 1
         file_counter += 1
@@ -270,11 +270,11 @@ def add_plates_with_objects(src: str, dst: str, expected_objects: int, new_objec
             else:
                 src_path = (_attr(comp, "p:path") or "").lstrip("/")
                 if src_path not in data:
-                    raise ProjectEditError(f"Teildatei {src_path} fehlt")
+                    raise ProjectEditError(f"Part file {src_path} missing")
                 src_text = data[src_path].decode("utf-8")
                 om = re.search(r'<object\b[^>]*\bid="%d"[^>]*>.*?</object>' % old_pid, src_text, re.S)
                 if not om:
-                    raise ProjectEditError(f"Teil {old_pid} nicht in {src_path}")
+                    raise ProjectEditError(f"Part {old_pid} not in {src_path}")
                 ox = re.sub(r'(<object\b[^>]*\bid=")\d+(")', lambda mm: f"{mm.group(1)}{pid}{mm.group(2)}", om.group(0), count=1)
                 ox = re.sub(r'p:UUID="[^"]*"', f'p:UUID="{_uuid_attr()}"', ox, count=1)
                 body_parts.append("  " + ox)
@@ -290,7 +290,7 @@ def add_plates_with_objects(src: str, dst: str, expected_objects: int, new_objec
 
         sblock = settings_objects.get(src_id)
         if sblock is None:
-            raise ProjectEditError(f"Objekt {src_id} fehlt in model_settings")
+            raise ProjectEditError(f"Object {src_id} missing from model_settings")
         sblock = re.sub(r'(<object id=")\d+(")', lambda mm: f"{mm.group(1)}{wrapper_id}{mm.group(2)}", sblock, count=1)
         sblock = re.sub(r'<part id="(\d+)"',
                         lambda mm: f'<part id="{part_id_map.get(int(mm.group(1)), int(mm.group(1)))}"', sblock)
@@ -340,7 +340,7 @@ def add_plates_with_objects(src: str, dst: str, expected_objects: int, new_objec
                 if (_attr(ln, "key") or "") not in _PLATE_SKIP_KEYS]
         src_name = _attr(re.search(r'<metadata key="plater_name"[^>]*/>', src_block).group(0), "value") \
             if re.search(r'<metadata key="plater_name"[^>]*/>', src_block) else ""
-        label = f"{plate_name} – {src_name}" if src_name and src_name != str(sp + 1) else f"{plate_name} – Platte {sp + 1}"
+        label = f"{plate_name} – {src_name}" if src_name and src_name != str(sp + 1) else f"{plate_name} – Plate {sp + 1}"
         thumb_xml = ""
         for key, pattern in _THUMB_KEYS:
             src_img = pattern.format(sp + 1) if pattern.format(sp + 1) in data else pattern.format(1)
@@ -372,7 +372,7 @@ def add_plates_with_objects(src: str, dst: str, expected_objects: int, new_objec
     model = model[:res_end] + "\n".join(new_wrappers) + "\n " + model[res_end:]
     build_end = model.find("</build>")
     if build_end < 0:
-        raise ProjectEditError("</build> nicht gefunden")
+        raise ProjectEditError("</build> not found")
     model = model[:build_end] + "\n".join(new_items) + "\n " + model[build_end:]
 
     # ---- model_settings.config

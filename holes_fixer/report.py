@@ -11,18 +11,14 @@ from .settings import SHAPE_LABELS, Settings
 
 def axis_text(h) -> str:
     if h.tilt_deg < 0.5:
-        return f"waagerecht, {h.azimuth_deg:.0f}° zu X"
-    return f"{h.tilt_deg:.0f}° geneigt, {h.azimuth_deg:.0f}° zu X"
-
-
-def _de(x: float, digits: int = 1) -> str:
-    return f"{x:.{digits}f}".replace(".", ",")
+        return f"Horizontal, {h.azimuth_deg:.0f}° to X"
+    return f"Tilted {h.tilt_deg:.0f}°, {h.azimuth_deg:.0f}° to X"
 
 
 def type_text(h) -> str:
-    base = f"Durchgang {_de(h.depth)} mm" if h.through else f"Sackloch {_de(h.depth)} mm tief"
+    base = f"Through, {h.depth:.1f} mm" if h.through else f"Blind, {h.depth:.1f} mm deep"
     if getattr(h, "cone_lo", None) is not None or getattr(h, "cone_hi", None) is not None:
-        base += ", mit Senkung"
+        base += ", countersunk"
     return base
 
 
@@ -95,13 +91,13 @@ def final_report(results, skipped_analyses, settings: Settings) -> dict:
                 entry["fallback"] = d.fallback
                 entry["tried"] = [SHAPE_LABELS[a.shape] for a in d.attempts if not a.ok]
                 fixed.append(entry)
-            elif d.reason != "nicht ausgewählt":
+            elif d.reason != "not selected":
                 entry["reason"] = d.reason
                 entry["detail"] = d.detail
                 not_fixed.append(entry)
     for an in skipped_analyses:
         if an.error:
-            not_fixed.append({"object": an.obj.name, "hole": "–", "reason": "Objekt", "detail": an.error})
+            not_fixed.append({"object": an.obj.name, "hole": "–", "reason": "Object", "detail": an.error})
         for d in an.decisions:
             if not d.fixable:
                 not_fixed.append({"object": an.obj.name, "hole": d.hole.index, "diameter": round(d.hole.diameter, 2),
@@ -114,13 +110,13 @@ def final_report(results, skipped_analyses, settings: Settings) -> dict:
 
 
 def report_text(rep: dict) -> str:
-    lines = [f"Angepasst: {len(rep['fixed'])} Loch/Löcher"]
+    lines = [f"Fixed: {len(rep['fixed'])} hole(s)"]
     for shape, n in rep["by_shape"].items():
         lines.append(f"  {shape}: {n}")
     if rep["fallbacks"]:
-        lines.append(f"  davon mit Fallback auf flachere Form: {rep['fallbacks']}")
+        lines.append(f"  of which fell back to a flatter shape: {rep['fallbacks']}")
     if rep["not_fixed"]:
         lines.append(f"Nicht anpassbar: {len(rep['not_fixed'])}")
         for e in rep["not_fixed"]:
-            lines.append(f"  {e['object']} Loch {e['hole']}: {e.get('detail') or e['reason']}")
+            lines.append(f"  {e['object']} hole {e['hole']}: {e.get('detail') or e['reason']}")
     return "\n".join(lines)

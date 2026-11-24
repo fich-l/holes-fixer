@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Holes Fixer</title>
 <style>
-  /* Farben und Formen aus OrcaSlicers eigenem Web-Stil (resources/web/include/global.css),
-     damit die Seite wie ein Teil von Orca wirkt. */
+  /* Colours and shapes from OrcaSlicer's own web style (resources/web/include/global.css),
+     so the page looks like part of Orca. */
   :root {
     color-scheme: light dark;
     --main: #009688; --main-hover: #26A69A;
@@ -40,7 +40,7 @@
   .num { font-variant-numeric: tabular-nums; }
   .label { color: var(--fg-label); }
 
-  /* --- Kopf: Titel, Status, Analyse */
+  /* --- Header: title, status, analyse */
   header { display: flex; align-items: baseline; gap: 12px; padding: 14px var(--gap) 10px; }
   h1 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: 0; }
   #statustext { color: var(--fg-label); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -50,7 +50,7 @@
   @keyframes slide { from { left: -30%; } to { left: 100%; } }
   @media (prefers-reduced-motion: reduce) { #progress.indeterminate > i { animation: none; width: 100%; opacity: .5; } }
 
-  /* --- Einstellungen: eine Zeile, keine Box */
+  /* --- Settings: one row, no box */
   #settings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px;
               padding: 10px var(--gap) 12px; border-bottom: 1px solid var(--border); }
   #settings label { display: inline-flex; align-items: center; gap: 6px; color: var(--fg-label); white-space: nowrap; }
@@ -70,7 +70,7 @@
   input[type=checkbox] { accent-color: var(--main); width: 14px; height: 14px; margin: 0; }
   input:disabled { color: var(--fg-disabled); }
 
-  /* Orca-Buttons: kompakt als Pille, Dialogaktion eckig */
+  /* Orca buttons: compact pill, square dialog action */
   button { font: inherit; border: 0; cursor: pointer; color: var(--fg); background: var(--btn-bg);
            height: 24px; padding: 0 11px; border-radius: 12px; min-width: 36px; }
   button:hover { background: var(--btn-bg-hover); }
@@ -85,7 +85,7 @@
   .seg button.on { background: var(--bg); box-shadow: 0 0 0 1px var(--border); }
   .seg button:disabled { background: transparent; }
 
-  /* --- Hauptbereich: Liste | Vorschau */
+  /* --- Main area: list | preview */
   main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 36%); }
   #list { overflow: auto; border-right: 1px solid var(--border); }
   #viewer { display: flex; flex-direction: column; min-height: 0; padding: 12px var(--gap) 12px; gap: 8px; }
@@ -123,7 +123,7 @@
   #vinfo { color: var(--fg-label); min-height: 19px; }
   .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--hole); margin-right: 5px; vertical-align: 0; }
 
-  /* --- Ergebnis und Fußleiste */
+  /* --- Report and footer */
   #report { display: none; padding: 14px var(--gap) 4px; border-top: 1px solid var(--border); }
   #report h2 { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
   #report ul { margin: 4px 0 10px; padding-left: 18px; }
@@ -138,50 +138,50 @@
 
 <header>
   <h1>Holes Fixer</h1>
-  <span id="statustext">Starte …</span>
-  <button id="cancel" hidden>Abbrechen</button>
+  <span id="statustext">Starting …</span>
+  <button id="cancel" hidden>Cancel</button>
 </header>
 <div id="progress"><i></i></div>
 
 <div id="settings">
-  <label>Dachform
+  <label>Roof shape
     <select id="shape">
       <option value="teardrop">Teardrop</option>
-      <option value="capped">Gekappter Teardrop</option>
-      <option value="flat">Flaches Dach</option>
+      <option value="capped">Capped teardrop</option>
+      <option value="flat">Flat roof</option>
     </select></label>
-  <label>Grenzwinkel <input id="max_overhang_deg" type="number" min="15" max="80" step="1"><span class="unit">°</span></label>
-  <label>Kappe <input id="cap_height_mm" type="number" min="0" step="0.1"><span class="unit">mm</span></label>
-  <label>Mindestwand <input id="min_wall_mm" type="number" min="0" step="0.1"><span class="unit">mm</span></label>
-  <label><input id="min_diameter_enabled" type="checkbox"> Ø ab <input id="min_diameter_mm" type="number" min="0" step="0.1"><span class="unit">mm</span></label>
-  <label><input id="max_diameter_enabled" type="checkbox"> Ø bis <input id="max_diameter_mm" type="number" min="0" step="0.1"><span class="unit">mm</span></label>
+  <label>Max. overhang <input id="max_overhang_deg" type="number" min="15" max="80" step="1"><span class="unit">°</span></label>
+  <label>Cap <input id="cap_height_mm" type="number" min="0" step="0.1"><span class="unit">mm</span></label>
+  <label>Min. wall <input id="min_wall_mm" type="number" min="0" step="0.1"><span class="unit">mm</span></label>
+  <label><input id="min_diameter_enabled" type="checkbox"> Ø from <input id="min_diameter_mm" type="number" min="0" step="0.1"><span class="unit">mm</span></label>
+  <label><input id="max_diameter_enabled" type="checkbox"> Ø to <input id="max_diameter_mm" type="number" min="0" step="0.1"><span class="unit">mm</span></label>
   <span class="push">
-    <select id="scope" aria-label="Objekte"><option value="plate">Aktuelle Platte</option><option value="all">Alle Platten</option></select>
-    <button id="analyse">Analysieren</button>
+    <select id="scope" aria-label="Objects"><option value="plate">Current plate</option><option value="all">All plates</option></select>
+    <button id="analyse">Analyse</button>
   </span>
 </div>
 
 <main>
-  <section id="list" aria-label="Löcher">
+  <section id="list" aria-label="Holes">
     <table>
       <thead><tr>
-        <th><input type="checkbox" id="all" aria-label="Alle anpassbaren auswählen"></th>
-        <th>Loch</th><th class="r">Ø</th><th>Lage</th><th class="r">Überhang</th><th class="shape">Dachform</th>
+        <th><input type="checkbox" id="all" aria-label="Select all fixable holes"></th>
+        <th>Hole</th><th class="r">Ø</th><th>Orientation</th><th class="r">Overhang</th><th class="shape">Roof shape</th>
       </tr></thead>
       <tbody id="rows"></tbody>
     </table>
-    <div id="empty" class="empty">Noch keine Ergebnisse.</div>
+    <div id="empty" class="empty">No results yet.</div>
     <div id="notes"></div>
   </section>
 
-  <section id="viewer" aria-label="Vorschau">
+  <section id="viewer" aria-label="Preview">
     <div id="vtitle"></div>
     <canvas id="gl"></canvas>
     <div id="vbar">
-      <span class="seg"><button id="vb_before">Vorher</button><button id="vb_after" class="on">Nachher</button></span>
-      <span class="seg"><button id="vb_full" class="on">Ganz</button><button id="vb_half" title="Längs durch die Lochachse aufgeschnitten">Schnitt</button></span>
+      <span class="seg"><button id="vb_before">Before</button><button id="vb_after" class="on">After</button></span>
+      <span class="seg"><button id="vb_full" class="on">Whole</button><button id="vb_half" title="Cut lengthwise through the hole axis">Section</button></span>
       <span class="spacer"></span>
-      <button id="vb_reset" title="Ansicht zurücksetzen (Doppelklick)" aria-label="Ansicht zurücksetzen">⟲</button>
+      <button id="vb_reset" title="Reset view (double-click)" aria-label="Reset view">⟲</button>
     </div>
     <div id="vinfo"></div>
   </section>
@@ -191,8 +191,8 @@
 <div id="error"></div>
 <footer>
   <span id="count"></span>
-  <button id="close">Schließen</button>
-  <button id="apply" class="primary" disabled>Anpassen</button>
+  <button id="close">Close</button>
+  <button id="apply" class="primary" disabled>Fix holes</button>
 </footer>
 
 <script>
@@ -204,7 +204,7 @@ let rows = [];
 let busy = false;
 
 function send(obj) { if (window.orca && window.orca.postMessage) window.orca.postMessage(obj); }
-const de = (x, d = 1) => Number(x).toLocaleString("de-DE", {minimumFractionDigits: d, maximumFractionDigits: d});
+const de = (x, d = 1) => Number(x).toLocaleString("en-US", {minimumFractionDigits: d, maximumFractionDigits: d});
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function esc(t) { return String(t ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
 
@@ -243,40 +243,40 @@ function setBusy(b, text, p) {
 function updateCount() {
   const n = document.querySelectorAll("input.sel:checked").length;
   const total = rows.filter(r => r.fixable).length;
-  $("count").textContent = total ? `${n} von ${plural(total, "anpassbaren Loch", "anpassbaren Löchern")} ausgewählt` : "";
+  $("count").textContent = total ? `${n} of ${plural(total, "fixable hole", "fixable holes")} selected` : "";
   $("apply").disabled = busy || n === 0;
 }
 
-const choice = {};   // Schlüssel -> gewählte Form
+const choice = {};   // key -> chosen shape
 function shapeOf(r) { return choice[r.key] || r.shape; }
 
 function render() {
   const tb = $("rows");
   const shown = rows.filter(r => r.status !== "error");
   $("empty").style.display = rows.length ? "none" : "block";
-  if (!rows.length) { $("empty").textContent = "Keine Löcher mit kritischem Überhang gefunden."; }
+  if (!rows.length) { $("empty").textContent = "No holes with a critical overhang found."; }
   tb.innerHTML = rows.map(r => {
     if (r.status === "error") {
       return `<tr class="muted"><td></td><td colspan="5"><span class="obj">${esc(r.object)}</span><span class="sub">${esc(r.reason)}</span></td></tr>`;
     }
-    const cb = r.fixable ? `<input type="checkbox" class="sel" data-key="${r.key}" checked aria-label="Loch ${r.hole} anpassen">` : "";
+    const cb = r.fixable ? `<input type="checkbox" class="sel" data-key="${r.key}" checked aria-label="Fix hole ${r.hole}">` : "";
     let verdict;
     if (r.fixable && r.options) {
       const cur = shapeOf(r);
-      verdict = `<select class="shp" data-key="${r.key}" aria-label="Dachform für Loch ${r.hole}">` + r.options.map(o =>
+      verdict = `<select class="shp" data-key="${r.key}" aria-label="Roof shape for hole ${r.hole}">` + r.options.map(o =>
         `<option value="${o.shape}"${o.shape === cur ? " selected" : ""}${o.ok ? "" : " disabled"}>${esc(o.label)}${o.ok ? "" : " – " + esc(o.why)}</option>`).join("") + `</select>`;
-      if (r.conflict) verdict += `<span class="why warn">${esc(r.conflict)}. Wird beim Anpassen neu geprüft.</span>`;
+      if (r.conflict) verdict += `<span class="why warn">${esc(r.conflict)}. Checked again when fixing.</span>`;
     } else if (r.fixable) {
       verdict = esc(r.shape_label);
     } else if (r.status === "filtered") {
       verdict = `<span class="label">${esc(r.detail)}</span>`;
     } else {
       const reasons = r.options ? r.options.map(o => `${esc(o.label)}: ${esc(o.why)}`).join(" · ") : esc(r.detail || r.reason);
-      verdict = `<span class="label">Nicht anpassbar</span><span class="why">${reasons}</span>`;
+      verdict = `<span class="label">Cannot be fixed</span><span class="why">${reasons}</span>`;
     }
     const cls = ["row", r.key === currentKey ? "active" : "", r.fixable ? "" : "muted"].join(" ");
     return `<tr class="${cls}" data-key="${r.key}"><td>${cb}</td>
-      <td><span class="obj">${esc(r.object)}</span><span class="sub">Loch ${r.hole} · ${esc(r.type)}</span></td>
+      <td><span class="obj">${esc(r.object)}</span><span class="sub">Hole ${r.hole} · ${esc(r.type)}</span></td>
       <td class="r num">${de(r.diameter)}</td>
       <td class="nowrap">${esc(r.axis)}</td>
       <td class="r num">${de(r.overhang, 0)}°</td>
@@ -306,18 +306,18 @@ function selection() {
 
 function showReport(rep, out) {
   const el = $("report"); el.style.display = "block";
-  let h = `<h2>${rep.fixed.length ? plural(rep.fixed.length, "Loch", "Löcher") + " angepasst" : "Nichts angepasst"}</h2>`;
+  let h = `<h2>${rep.fixed.length ? plural(rep.fixed.length, "hole", "holes") + " fixed" : "Nothing fixed"}</h2>`;
   if (rep.fixed.length) {
-    h += `<ul>` + rep.fixed.map(e => `<li>${esc(e.object)}, Loch ${e.hole} (Ø ${de(e.diameter)} mm): ${esc(e.shape)}` +
-      (e.fallback ? ` <span class="label">statt ${e.tried.map(esc).join(", ")}</span>` : "") + `</li>`).join("") + `</ul>`;
+    h += `<ul>` + rep.fixed.map(e => `<li>${esc(e.object)}, hole ${e.hole} (Ø ${de(e.diameter)} mm): ${esc(e.shape)}` +
+      (e.fallback ? ` <span class="label">instead of ${e.tried.map(esc).join(", ")}</span>` : "") + `</li>`).join("") + `</ul>`;
   }
   if (rep.not_fixed.length) {
-    h += `<div class="label">Nicht angepasst:</div><ul>` +
-      rep.not_fixed.map(e => `<li>${esc(e.object)}, Loch ${e.hole}${e.diameter ? ` (Ø ${de(e.diameter)} mm)` : ""}: ${esc(e.detail || e.reason)}</li>`).join("") + `</ul>`;
+    h += `<div class="label">Not fixed:</div><ul>` +
+      rep.not_fixed.map(e => `<li>${esc(e.object)}, hole ${e.hole}${e.diameter ? ` (Ø ${de(e.diameter)} mm)` : ""}: ${esc(e.detail || e.reason)}</li>`).join("") + `</ul>`;
   }
   if (out && out.method) {
     h += `<p>${esc(out.message)}</p><p class="files">${out.files.map(esc).join("<br>")}</p>`;
-    h += `<p><button id="reopen">Erneut in Orca öffnen</button></p>`;
+    h += `<p><button id="reopen">Open in Orca again</button></p>`;
   }
   el.innerHTML = h;
   const ro = $("reopen"); if (ro) ro.onclick = () => send({cmd: "open"});
@@ -333,8 +333,8 @@ function onMessage(m) {
     rows = m.rows || []; for (const k in choice) delete choice[k];
     setSettings(m.settings); render(); $("report").style.display = "none";
     const holes = rows.filter(r => r.status !== "error").length, n = rows.filter(r => r.fixable).length;
-    let t = `${m.scope} · ${plural(m.objects, "Objekt", "Objekte")} · ${plural(holes, "Loch", "Löcher")} mit Überhang, ${n} anpassbar`;
-    if (!m.export_ok) t += " · Projekt-Export nicht möglich, Ergebnis kommt als STL auf die Platte";
+    let t = `${m.scope} · ${plural(m.objects, "object", "objects")} · ${plural(holes, "hole", "holes")} with overhang, ${n} fixable`;
+    if (!m.export_ok) t += " · Project export failed, results will be imported as STL";
     setBusy(false, t, 1); $("all").checked = true; updateCount();
     const first = rows.find(r => r.fixable) || rows.find(r => r.status !== "error");
     if (first) requestPreview(first.key); else Viewer.clear("");
@@ -342,24 +342,24 @@ function onMessage(m) {
   else if (m.type === "preview") {
     if (m.key !== currentKey) return;
     const rr = rows.find(x => x.key === m.key);
-    if (rr && m.shape && rr.options && shapeOf(rr) !== m.shape) return;   // veraltete Antwort
+    if (rr && m.shape && rr.options && shapeOf(rr) !== m.shape) return;   // stale reply
     if (m.variant && m.variant !== Viewer.variant()) return;
     if (m.error) { Viewer.clear(m.error); return; }
     Viewer.load(m.data);
   }
   else if (m.type === "report") {
-    setBusy(false, "Fertig", 1); showReport(m.report, m.output);
+    setBusy(false, "Done", 1); showReport(m.report, m.output);
     if (m.output && m.output.method) send({cmd: "open"});
   }
-  else if (m.type === "opened") { $("statustext").textContent = "An Orca übergeben: " + m.files.join(", "); }
-  else if (m.type === "error") { setBusy(false, "Fehler", 0); showError(m.text); }
+  else if (m.type === "opened") { $("statustext").textContent = "Sent to Orca: " + m.files.join(", "); }
+  else if (m.type === "error") { setBusy(false, "Error", 0); showError(m.text); }
 }
 
-$("analyse").onclick = () => { showError(""); setBusy(true, "Analysiere …", null);
+$("analyse").onclick = () => { showError(""); setBusy(true, "Analysing …", null);
   send({cmd: "analyse", settings: getSettings(), scope: $("scope").value}); };
 $("apply").onclick = () => { const sel = selection();
   if (!sel.length) return;
-  showError(""); setBusy(true, "Passe an …", null); send({cmd: "apply", selection: sel}); };
+  showError(""); setBusy(true, "Fixing …", null); send({cmd: "apply", selection: sel}); };
 $("cancel").onclick = () => send({cmd: "cancel"});
 $("close").onclick = () => send({cmd: "close"});
 if (INITIAL && INITIAL.mode === "page") $("close").hidden = true;
@@ -372,7 +372,7 @@ function requestPreview(key) {
   currentKey = key;
   document.querySelectorAll("tr.row").forEach(tr => tr.classList.toggle("active", tr.dataset.key === key));
   const r = rows.find(x => x.key === key);
-  $("vtitle").textContent = r ? `${r.object}, Loch ${r.hole} · Ø ${de(r.diameter)} mm` : "";
+  $("vtitle").textContent = r ? `${r.object}, hole ${r.hole} · Ø ${de(r.diameter)} mm` : "";
   Viewer.busy();
   send({cmd: "preview", key, shape: r && r.options ? shapeOf(r) : null, variant: Viewer.variant()});
 }
@@ -382,7 +382,7 @@ const Viewer = (() => {
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const rgb = (hex) => { const h = hex.replace("#", ""); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255); };
   const dark = () => window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-  // 0 Original, 1 neue Fläche (wie Original), 2 Schnittebene, 3 gewähltes Loch
+  // 0 original, 1 new face (same as original), 2 section plane, 3 selected hole
   const colors = () => {
     const part = dark() ? [0.62, 0.64, 0.67] : [0.74, 0.76, 0.78];
     const section = dark() ? [0.80, 0.82, 0.85] : [0.90, 0.92, 0.94];
@@ -408,7 +408,7 @@ const Viewer = (() => {
   }
   if (!gl) ctx2d = canvas.getContext("2d");
 
-  // --- Mathe (Spaltenmatrizen wie WebGL)
+  // --- Maths (column-major matrices, like WebGL)
   const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
   const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
   const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
@@ -459,7 +459,7 @@ const Viewer = (() => {
       gl.uniformMatrix4fv(gl.getUniformLocation(prog, "mvp"), false, new Float32Array(MVP));
       const m = V.m; gl.uniformMatrix3fv(gl.getUniformLocation(prog, "nm"), false, new Float32Array([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]));
       gl.drawArrays(gl.TRIANGLES, 0, count);
-    } else if (ctx2d) {   // Fallback ohne WebGL: Maleralgorithmus
+    } else if (ctx2d) {   // Fallback without WebGL: painter's algorithm
       const W = canvas.width, H = canvas.height;
       ctx2d.fillStyle = `rgb(${bg.map(x => Math.round(255 * x)).join(",")})`; ctx2d.fillRect(0, 0, W, H);
       if (!tris2d) return;
@@ -476,7 +476,7 @@ const Viewer = (() => {
   }
 
   function setHome() {
-    // Ganz: freie Sicht auf die Lochmündung (vom Plugin berechnet). Schnitt: von der Schnittseite.
+    // Whole: clear view of the hole mouth (computed by the plugin). Section: from the cut side.
     const ax = data.axis, up = data.up, sd = data.side, sgn = data.view_from === "lo" ? -1 : 1;
     const d = variant === "half"
       ? norm([sd[0] + 0.15*sgn*ax[0] + 0.2*up[0], sd[1] + 0.15*sgn*ax[1] + 0.2*up[1], sd[2] + 0.15*sgn*ax[2] + 0.2*up[2]])
@@ -497,7 +497,7 @@ const Viewer = (() => {
     $("vb_after").disabled = !data.after;
     $("vb_before").classList.toggle("on", state === data.before); $("vb_after").classList.toggle("on", state === data.after);
     $("vb_half").classList.toggle("on", variant === "half"); $("vb_full").classList.toggle("on", variant === "full");
-    const what = data.after ? (state === data.after ? data.shape : "Original") : "Original, nicht anpassbar";
+    const what = data.after ? (state === data.after ? data.shape : "Original") : "Original, cannot be fixed";
     $("vinfo").innerHTML = `<span class="swatch"></span>${esc(what)}`;
   }
 
@@ -510,12 +510,12 @@ const Viewer = (() => {
   canvas.addEventListener("wheel", e => { e.preventDefault(); dist *= Math.exp(e.deltaY * 0.0015); dist = Math.max(R*0.3, Math.min(Math.max(R*20, EXT*4), dist)); draw(); }, {passive: false});
   const reset = () => { if (home) { ({yaw, pitch, dist, target} = home); draw(); } };
   canvas.addEventListener("dblclick", reset);
-  canvas.title = "Ziehen dreht, Mausrad zoomt, Doppelklick setzt zurück";
+  canvas.title = "Drag to rotate, scroll to zoom, double-click to reset";
   window.addEventListener("resize", draw);
   if (window.matchMedia) window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (lastMesh) build(lastMesh); draw(); });
   $("vb_before").onclick = () => { mode = "before"; if (data) show(); };
   $("vb_after").onclick = () => { mode = "after"; if (data) show(); };
-  // Ansicht wechseln: neue Daten anfordern (es wird nur die gewählte Ansicht übertragen)
+  // Switching view requests new data (only the chosen view is transferred)
   $("vb_half").onclick = () => { variant = "half"; if (currentKey) requestPreview(currentKey); };
   $("vb_full").onclick = () => { variant = "full"; if (currentKey) requestPreview(currentKey); };
   $("vb_reset").onclick = reset;
@@ -524,17 +524,17 @@ const Viewer = (() => {
     load(d) { const same = data && home && data.center.join() === d.center.join() && data.variant === d.variant;
       data = d; R = d.radius || 5; EXT = d.extent || 5 * R; show(!same); },
     variant() { return variant; },
-    busy() { $("vinfo").textContent = "Lade Vorschau …"; },
+    busy() { $("vinfo").textContent = "Loading preview …"; },
     clear(text) { data = null; count = 0; tris2d = null; lastMesh = null; draw(); $("vinfo").textContent = text || ""; },
   };
 })();
 
 if (INITIAL) setSettings(INITIAL.settings);
-setBusy(true, "Exportiere Projekt und analysiere …", null);
+setBusy(true, "Exporting project and analysing …", null);
 (function boot(tries) {
-  // die Orca-Brücke kann einen Moment nach dem Seitenstart verfügbar werden
+  // the Orca bridge may become available shortly after the page loads
   if (!(window.orca && window.orca.onMessage)) {
-    if (tries > 200) { setBusy(false, "Keine Verbindung zu OrcaSlicer.", 0); return; }
+    if (tries > 200) { setBusy(false, "No connection to OrcaSlicer.", 0); return; }
     return setTimeout(() => boot(tries + 1), 25);
   }
   window.orca.onMessage(onMessage);

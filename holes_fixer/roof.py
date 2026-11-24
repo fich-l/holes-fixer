@@ -16,22 +16,22 @@ from .settings import SHAPE_LABELS, Settings
 
 CIRCLE_SEGMENTS = 256
 END_MARGIN_MM = 1.0          # Überstand des Schnittkörpers an offenen Enden
-REASON_BREAKTHROUGH = "Durchbruch"
-REASON_WALL = "Wandstärke"
-REASON_UNCERTAIN = "unsichere Erkennung"
-REASON_NO_GAIN = "Kappe nicht niedriger als Teardrop"
+REASON_BREAKTHROUGH = "Breaks through"
+REASON_WALL = "Wall too thin"
+REASON_UNCERTAIN = "Uncertain detection"
+REASON_NO_GAIN = "Cap not lower than the teardrop"
 
 
 def short_reason(reason: str) -> str:
     """Ganz knappe Begründung für die Formauswahl."""
     if reason.startswith(REASON_BREAKTHROUGH):
         where = reason[len(REASON_BREAKTHROUGH):].strip()
-        return "bricht durch" + ("" if where in ("", "nach außen") else f" ({where.removeprefix('in ')})")
+        return "breaks through" + ("" if where in ("", "to the outside") else f" ({where.removeprefix('into ')})")
     if reason.startswith(REASON_WALL):
         where = reason[len(REASON_WALL):].strip()
-        return "Wand zu dünn" + ("" if where in ("", "zur Außenfläche") else f" ({where.removeprefix('zu ')})")
+        return "wall too thin" + ("" if where in ("", "to the outside") else f" ({where.removeprefix('to ')})")
     if reason == REASON_NO_GAIN:
-        return "wie Teardrop"
+        return "same as teardrop"
     return reason
 
 
@@ -309,7 +309,7 @@ def plan_holes(solid: mf.Manifold, holes: list[detect.Hole], settings: Settings,
         if h.status == detect.STATUS_UNCERTAIN:
             continue  # unsichere Erkennungen sind keine verlässlichen Hindernisse
         disk = mf.CrossSection([h.section]) if h.section is not None else _disk(h.radius)
-        hole_bodies.append((f"Loch #{h.index}", _prism(disk, h, h.t_lo, h.t_hi)))
+        hole_bodies.append((f"hole #{h.index}", _prism(disk, h, h.t_lo, h.t_hi)))
     roof_bodies: list[tuple[str, mf.Manifold]] = []
 
     todo = [h for h in holes]
@@ -317,19 +317,19 @@ def plan_holes(solid: mf.Manifold, holes: list[detect.Hole], settings: Settings,
         if progress is not None:
             progress(k, len(todo), hole)
         if hole.status == detect.STATUS_FILTERED:
-            decisions.append(Decision(hole, False, reason="gefiltert", detail=hole.reason))
+            decisions.append(Decision(hole, False, reason="filtered", detail=hole.reason))
             continue
         if hole.status == detect.STATUS_UNCERTAIN:
             decisions.append(Decision(hole, False, reason=REASON_UNCERTAIN, detail=hole.reason))
             continue
         if selected is not None and hole.index not in selected:
-            decisions.append(Decision(hole, False, reason="nicht ausgewählt"))
+            decisions.append(Decision(hole, False, reason="not selected"))
             continue
 
         # Lochquerschnitt: echte Facettenkontur, sonst idealer Kreis
         disk = mf.CrossSection([hole.section]) if hole.section is not None else _disk(hole.radius)
         decision = Decision(hole, False)
-        others = [b for b in hole_bodies if b[0] != f"Loch #{hole.index}"] + roof_bodies
+        others = [b for b in hole_bodies if b[0] != f"hole #{hole.index}"] + roof_bodies
         chain = [shape_override[hole.index]] if shape_override and hole.index in shape_override \
             else settings.shape_chain()
         for shape in chain:
@@ -345,7 +345,7 @@ def plan_holes(solid: mf.Manifold, holes: list[detect.Hole], settings: Settings,
             escape = _beyond_exits(roof - current, hole, c_lo, c_hi, others)
             if _vol(escape) > _tol(_vol(roof)):
                 where = _blockers(escape, others)
-                decision.attempts.append(Attempt(shape, False, REASON_BREAKTHROUGH + (f" in {where}" if where else " nach außen")))
+                decision.attempts.append(Attempt(shape, False, REASON_BREAKTHROUGH + (f" into {where}" if where else " to the outside")))
                 continue
             if w > 0:
                 band_cs = roof_cs.offset(w, mf.JoinType.Round, 2.0, 64) - disk
@@ -353,7 +353,7 @@ def plan_holes(solid: mf.Manifold, holes: list[detect.Hole], settings: Settings,
                 thin = _beyond_exits(band - current, hole, c_lo, c_hi, others)
                 if _vol(thin) > _tol(_vol(band)):
                     where = _blockers(thin, others)
-                    decision.attempts.append(Attempt(shape, False, REASON_WALL + (f" zu {where}" if where else " zur Außenfläche")))
+                    decision.attempts.append(Attempt(shape, False, REASON_WALL + (f" to {where}" if where else " to the outside")))
                     continue
             # Schnittkörper verlängern: durch eine Senkung/Fase hindurch bis zu deren Ende
             # (dasselbe Profil, einfacher Extrude), an freien Enden etwas darüber hinaus.
@@ -365,12 +365,12 @@ def plan_holes(solid: mf.Manifold, holes: list[detect.Hole], settings: Settings,
             decision.shape = shape
             decision.cut = cut
             decision.attempts.append(Attempt(shape, True))
-            roof_bodies.append((f"Dach von Loch #{hole.index}", _prism(roof_cs, hole, lo, hi)))
+            roof_bodies.append((f"roof of hole #{hole.index}", _prism(roof_cs, hole, lo, hi)))
             break
         if not decision.fixable:
             last = decision.attempts[-1] if decision.attempts else None
-            reason = last.reason if last else "keine Form möglich"
-            decision.reason = reason.split(" ")[0]
+            reason = last.reason if last else "No shape possible"
+            decision.reason = next((r for r in (REASON_BREAKTHROUGH, REASON_WALL) if reason.startswith(r)), reason)
             decision.detail = reason
         decisions.append(decision)
     return decisions, current
@@ -380,7 +380,7 @@ def apply_cuts_to_mesh(v: np.ndarray, f: np.ndarray, cuts: list[mf.Manifold]) ->
     """Schnittkörper (gleiches Koordinatensystem wie v) von einem Mesh abziehen."""
     body = meshutil.to_manifold(v, f)
     if body.status() != mf.Error.NoError or body.is_empty():
-        raise ValueError("Mesh ist nicht geschlossen/manifold")
+        raise ValueError("Mesh is not closed/manifold")
     for c in cuts:
         body = body - c
     return meshutil.from_manifold(body)

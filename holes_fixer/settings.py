@@ -7,8 +7,8 @@ from typing import Any
 SHAPES = ("teardrop", "capped", "flat")
 SHAPE_LABELS = {
     "teardrop": "Teardrop",
-    "capped": "Gekappter Teardrop",
-    "flat": "Flaches Dach",
+    "capped": "Capped teardrop",
+    "flat": "Flat roof",
 }
 
 

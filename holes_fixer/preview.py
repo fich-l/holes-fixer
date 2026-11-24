@@ -125,7 +125,7 @@ def hole_preview(solid: mf.Manifold, hole: detect.Hole, cut: mf.Manifold | None,
     for state, body in bodies.items():
         v, f = meshutil.from_manifold(body)
         if len(f) > MAX_TRIANGLES:
-            raise ValueError(f"Teil zu groß für die Vorschau ({len(f)} Dreiecke)")
+            raise ValueError(f"Part too large to preview ({len(f)} triangles)")
         if state == "before":
             original_keys = {tuple(x) for x in np.round(v, 4).tolist()}
         known = None if state == "before" else original_keys

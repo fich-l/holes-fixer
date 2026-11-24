@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "Holes-Fixer"
-version = "0.4.0"
-description = "Holes Fixer: formt kritisch überhängende Lochdecken in druckbare Dächer um (Teardrop, gekappt, flach)."
+version = "0.4.1"
+description = "Holes Fixer: reshapes overhanging hole ceilings into printable roofs (teardrop, capped, flat)."
 authors = [{ name = "Holes Fixer" }]
 requires-python = ">=3.12"
 dependencies = ["numpy", "manifold3d"]

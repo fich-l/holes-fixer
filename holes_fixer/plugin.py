@@ -61,7 +61,7 @@ def open_argv(files: list[Path]) -> list[str]:
 
 def result_name(stem: str) -> str:
     """Dateiname des Ergebnisses: Name des Originalprojekts + "_holes fixed"."""
-    safe = "".join("_" if c in '/\\:*?"<>|' else c for c in (stem or "").strip()) or "Projekt"
+    safe = "".join("_" if c in '/\\:*?"<>|' else c for c in (stem or "").strip()) or "Project"
     return f"{safe}{RESULT_SUFFIX}.3mf"
 
 
@@ -98,13 +98,13 @@ def read_objects(model, indices: list[int] | None = None) -> list[pipeline.Objec
                     np.array(mesh.triangles(), dtype=np.int64),
                     np.array(vol.matrix(), dtype=np.float64)))
             elif vol.is_negative_volume():
-                notes.append("Negativvolumen wird nicht berücksichtigt")
+                notes.append("Negative volumes are ignored")
         if obj.instance_count() > 1:
-            notes.append("mehrere Instanzen: ausgewertet und kopiert wird nur Instanz 1")
+            notes.append("Several instances: only instance 1 is analysed and copied")
         if obj.is_fdm_support_painted() or obj.is_seam_painted() or obj.is_mm_painted():
-            notes.append("Bemalung an geänderten Teilen geht verloren")
+            notes.append("Painting on modified parts is lost")
         inst = obj.instance(0)
-        o = pipeline.ObjectInput(oi, obj.name or f"Objekt {oi + 1}", parts,
+        o = pipeline.ObjectInput(oi, obj.name or f"Object {oi + 1}", parts,
                                  np.array(inst.matrix(), dtype=np.float64), obj.instance_count(),
                                  sorted(set(notes)), len(vols))
         out.append(o)
@@ -200,7 +200,7 @@ class Session:
                              stderr=subprocess.DEVNULL, start_new_session=True)
             self.post({"type": "opened", "files": [p.name for p in self.to_open]})
         except Exception as exc:  # noqa: BLE001
-            self.post({"type": "error", "text": f"Öffnen fehlgeschlagen ({exc}). Datei liegt in: {self.to_open[0].parent}"})
+            self.post({"type": "error", "text": f"Could not open the file ({exc}). It is in: {self.to_open[0].parent}"})
 
     # ---------------- Worker
     def post(self, payload):
@@ -251,21 +251,21 @@ class Session:
     def _object_indices(self) -> tuple[list[int] | None, str]:
         model = orca.host.model()
         if self.scope == "all" or self.export_path is None:
-            return None, "alle Objekte"
+            return None, "All plates"
         plates = project3mf.object_plates(str(self.export_path))
         cur = model.current_plate_index()
         idx = [i for i, p in enumerate(plates) if p == cur]
-        return idx, f"Platte {cur + 1}"
+        return idx, f"Plate {cur + 1}"
 
     def analyse(self, objs: list[pipeline.ObjectInput], scope_text: str):
         self.analyses = []
         self.previews = {}
         for k, obj in enumerate(objs):
             if self.cancel.is_set():
-                self.post({"type": "status", "text": "Abgebrochen", "progress": None})
+                self.post({"type": "status", "text": "Cancelled", "progress": None})
                 return
             ntri = sum(len(p.triangles) for p in obj.parts)
-            self.post({"type": "status", "text": f"Analysiere {obj.name} ({ntri} Dreiecke) …",
+            self.post({"type": "status", "text": f"Analysing {obj.name} ({ntri} triangles) …",
                        "progress": k / max(len(objs), 1)})
             self.analyses.append(pipeline.analyse_object(obj, self.settings))
         rows = report.hole_rows(self.analyses, self.settings)
@@ -279,7 +279,7 @@ class Session:
         an = next((a for a in self.analyses if a.obj.index == oi), None)
         dec = next((d for d in (an.decisions if an else []) if d.hole.index == hi), None)
         if an is None or dec is None or an.solid is None:
-            self.post({"type": "preview", "key": key, "shape": shape, "error": "Loch nicht (mehr) vorhanden – neu analysieren."})
+            self.post({"type": "preview", "key": key, "shape": shape, "error": "Hole no longer exists. Run the analysis again."})
             return
         opts = an.options.get(hi, {})
         if shape not in opts:
@@ -291,9 +291,9 @@ class Session:
                 data = preview.hole_preview(an.solid, dec.hole, cut, variant)
             except Exception as exc:  # noqa: BLE001
                 traceback.print_exc()
-                self.post({"type": "preview", "key": key, "shape": shape, "error": f"Vorschau nicht möglich: {exc}"})
+                self.post({"type": "preview", "key": key, "shape": shape, "error": f"Preview not available: {exc}"})
                 return
-            data["label"] = f"{an.obj.name} – Loch {hi}"
+            data["label"] = f"{an.obj.name}, hole {hi}"
             data["shape"] = SHAPE_LABELS.get(shape, "") if cut is not None else ""
             self.previews[cache] = data
         self.post({"type": "preview", "key": key, "shape": shape, "variant": variant, "data": self.previews[cache]})
@@ -309,9 +309,9 @@ class Session:
         work = [an for an in self.analyses if an.obj.index in chosen]
         for k, an in enumerate(work):
             if self.cancel.is_set():
-                self.post({"type": "status", "text": "Abgebrochen", "progress": None})
+                self.post({"type": "status", "text": "Cancelled", "progress": None})
                 return
-            self.post({"type": "status", "text": f"Passe {an.obj.name} an …", "progress": k / max(len(work), 1)})
+            self.post({"type": "status", "text": f"Fixing {an.obj.name} …", "progress": k / max(len(work), 1)})
             picks = chosen[an.obj.index]
             shapes = {hi: sh for hi, sh in picks.items() if sh}
             res = pipeline.apply_object(an, self.settings, set(picks), shapes or None)
@@ -344,13 +344,13 @@ class Session:
                                                           len(model.objects()), new_objs,
                                                           title=dst.stem)
                 self.to_open = [dst]
-                pairs = ", ".join(f"Platte {n} (Kopie von Platte {s})"
+                pairs = ", ".join(f"plate {n} (copy of plate {s})"
                                   for n, s in zip(info.plate_numbers, info.source_plates))
-                msg = (f"„{dst.name}“ gespeichert mit {pairs}: alle Teile an derselben Stelle, angepasste "
-                       "mit „(Holes Fixer)“ im Namen. Orca öffnet es; je nach Einstellung „Einzelinstanz“ "
-                       "in einem neuen Fenster oder mit Rückfrage.")
+                msg = (f"Saved “{dst.name}” with {pairs}. Every part keeps its position; fixed parts are "
+                       "named “(Holes Fixer)”. Orca opens it in a new window, or asks first if "
+                       "“Single instance” is on.")
                 if info.moved_existing:
-                    msg += " Hinweis: Durch die zusätzlichen Platten hat Orca das Plattenraster umgestellt."
+                    msg += " Note: the extra plates changed Orca’s plate grid."
                 return {"method": "B", "files": [str(dst)], "message": msg}
             except project3mf.ProjectEditError as exc:
                 fallback_reason = str(exc)
@@ -358,7 +358,7 @@ class Session:
                 traceback.print_exc()
                 fallback_reason = f"{type(exc).__name__}: {exc}"
         else:
-            fallback_reason = f"Projekt-Export nicht möglich ({self.export_error})"
+            fallback_reason = f"Project export failed ({self.export_error})"
         # Weg A: korrigierte Objekte als STL importieren
         files = []
         for r in changed:
@@ -369,7 +369,7 @@ class Session:
             files.append(path)
         self.to_open = files
         return {"method": "A", "files": [str(p) for p in files],
-                "message": f"Fallback (Import auf die aktuelle Platte): {fallback_reason}"}
+                "message": f"Fallback (imported onto the current plate): {fallback_reason}"}
 
 
 # ------------------------------------------------------------------ Registrierung

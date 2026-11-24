@@ -107,12 +107,12 @@ def test_tab_flow_with_preview(plugin):
     orca._state["page_posts"].clear()
     page.on_message({"cmd": "preview", "key": row["key"], "shape": "flat"})
     pv2 = wait_posts(orca._state, "preview")
-    assert pv2["shape"] == "flat" and pv2["data"]["shape"] == "Flaches Dach"
+    assert pv2["shape"] == "flat" and pv2["data"]["shape"] == "Flat roof"
     assert pv2["data"]["after"]["pos"] != d["after"]["pos"]
     page.on_message({"cmd": "apply", "selection": [{"key": row["key"], "shape": "flat"}]})
     rep = wait_posts(orca._state, "report")
     assert rep["output"]["method"] == "B"
-    assert [e["shape"] for e in rep["report"]["fixed"]] == ["Flaches Dach"]
+    assert [e["shape"] for e in rep["report"]["fixed"]] == ["Flat roof"]
     page._session.q.put(("close", None))
     page._session._worker.join(5)
     page._session.analyses.clear()
@@ -122,7 +122,7 @@ def test_tab_flow_with_preview(plugin):
 def test_result_name(plugin):
     result_name = plugin[1].result_name
     assert result_name("Bikewallhook+A1+mini_OG") == "Bikewallhook+A1+mini_OG_holes fixed.3mf"
-    assert result_name("") == "Projekt_holes fixed.3mf"
+    assert result_name("") == "Project_holes fixed.3mf"
     assert result_name("a/b:c") == "a_b_c_holes fixed.3mf"
 
 

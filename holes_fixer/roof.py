@@ -257,6 +257,32 @@ def _check_range(hole: detect.Hole, poly: np.ndarray) -> tuple[float, float]:
     return lo, hi
 
 
+def _beyond_exits(excess: mf.Manifold, hole: detect.Hole, c_lo: float, c_hi: float,
+                  others: list[tuple[str, mf.Manifold]]) -> mf.Manifold:
+    """Überstand ohne die Teile, die nur ein Austritt am offenen Lochende sind.
+
+    Fällt die Außenfläche zu einem offenen Lochende hin ab (schräge Kante, offene Stufe), ragt
+    das Dach dort auf den letzten Millimetern zwangsläufig ins Freie – wie bei einem schräg
+    austretenden Loch. Ein zusammenhängender Überstand, der am offenen Ende des Prüfbereichs
+    beginnt, höchstens einen Lochradius weit hineinreicht und kein anderes Loch/Dach trifft,
+    zählt deshalb nicht. Alles andere (z. B. Durchbruch in der Lochmitte) bleibt."""
+    if excess.is_empty():
+        return excess
+    keep = []
+    for comp in excess.decompose():
+        v, _f = meshutil.from_manifold(comp)
+        if len(v) == 0:
+            continue
+        t = (v - hole.center) @ hole.axis
+        tmin, tmax = float(t.min()), float(t.max())
+        at_lo = hole.open_lo and tmin <= c_lo + 0.05 and tmax - c_lo <= hole.radius
+        at_hi = hole.open_hi and tmax >= c_hi - 0.05 and c_hi - tmin <= hole.radius
+        if (at_lo or at_hi) and not _blockers(comp, others):
+            continue
+        keep.append(comp)
+    return mf.Manifold.batch_boolean(keep, mf.OpType.Add) if keep else mf.Manifold()
+
+
 def _blockers(escape: mf.Manifold, others: list[tuple[str, mf.Manifold]]) -> str:
     for name, body in others:
         if _vol(escape ^ body) > 1e-4:
@@ -316,7 +342,7 @@ def plan_holes(solid: mf.Manifold, holes: list[detect.Hole], settings: Settings,
             lo, hi = hole.t_lo, hole.t_hi
             c_lo, c_hi = _check_range(hole, poly)
             roof = _prism(roof_cs, hole, c_lo, c_hi)
-            escape = roof - current
+            escape = _beyond_exits(roof - current, hole, c_lo, c_hi, others)
             if _vol(escape) > _tol(_vol(roof)):
                 where = _blockers(escape, others)
                 decision.attempts.append(Attempt(shape, False, REASON_BREAKTHROUGH + (f" in {where}" if where else " nach außen")))
@@ -324,7 +350,7 @@ def plan_holes(solid: mf.Manifold, holes: list[detect.Hole], settings: Settings,
             if w > 0:
                 band_cs = roof_cs.offset(w, mf.JoinType.Round, 2.0, 64) - disk
                 band = _prism(band_cs, hole, c_lo, c_hi)
-                thin = band - current
+                thin = _beyond_exits(band - current, hole, c_lo, c_hi, others)
                 if _vol(thin) > _tol(_vol(band)):
                     where = _blockers(thin, others)
                     decision.attempts.append(Attempt(shape, False, REASON_WALL + (f" zu {where}" if where else " zur Außenfläche")))

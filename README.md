@@ -50,7 +50,7 @@ Orcas Datenordner und braucht keine Dateiberechtigung.
    Vorgewählt ist die bevorzugte Form aus den Einstellungen bzw. die nächste machbare. Alle
    anpassbaren Löcher sind angehakt.
 3. **3D-Vorschau** rechts: Zeile anklicken. Gezeigt wird das **ganze Teil**, **Vorher** und
-   **Nachher** (mit der gewählten Form; neue Flächen orange, gewähltes Loch blau). Die Ansicht
+   **Nachher** (mit der gewählten Form; gewähltes Loch blau). Die Ansicht
    startet am Loch; herauszoomen zeigt das ganze Teil. **Schnitt** schneidet das Teil zusätzlich
    längs durch die Lochachse auf. Ziehen dreht, Mausrad zoomt, Doppelklick setzt zurück.
 4. **Ausgewählte anpassen**: Das Plugin prüft den Platz für jedes Loch mit der gewählten Form noch
@@ -117,6 +117,9 @@ Orcas Datenordner und braucht keine Dateiberechtigung.
      anderen Lochs).
   2. Der um die Mindestwand verbreiterte Dachbereich muss ebenfalls im Körper liegen, sonst gilt
      es als „Wandstärke“.
+  - Ausnahme Austritt: Ragt das Dach nur direkt an einem offenen Lochende ins Freie (höchstens
+    einen Lochradius weit, z. B. weil die Außenfläche dort abfällt), ist das kein Durchbruch –
+    wie bei einem schräg austretenden Loch.
   3. Die Löcher werden nacheinander gegen den jeweiligen Zwischenstand geprüft.
 - **Projekt** (`project3mf.py`):
   - Hängt je betroffener Platte eine Kopie-Platte mit allen ihren Objekten an die exportierte 3MF an.

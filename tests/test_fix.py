@@ -130,23 +130,33 @@ def test_hole_too_close_to_top_not_fixable():
     assert not res.changed
 
 
-def test_roof_checked_over_full_length_under_sloped_top():
-    """Oberseite fällt zu einem Lochende hin ab: der Teardrop bräche dort durch.
-
-    Früher schrumpfte der Prüfbereich durch falsch berechnete Austrittszonen auf die Lochmitte,
-    und der Durchbruch am Ende blieb unbemerkt."""
+def _sloped_top_block(top_at_end: float = 17.5):
+    """30er-Würfel, Oberseite fällt zu y = 0 hin auf `top_at_end` ab; Loch Ø6 entlang y bei z = 15."""
     block = b.box((30.0, 30.0, 30.0))
-    # Keil, der die Oberseite zu y = 0 hin auf z = 20 absenkt
-    wedge = mf.Manifold.extrude(mf.CrossSection([[(0, 17.5), (12, 30), (0, 30)]]), 40).transform(
+    wedge = mf.Manifold.extrude(mf.CrossSection([[(0, top_at_end), (12, 30), (0, 30)]]), 40).transform(
         np.array([[0, 0, 1, -5.0], [1, 0, 0, 0], [0, 1, 0, 0]]))
-    m = (block - wedge) - b.cylinder(np.array([15, 15, 15.0]), np.array([0, 1.0, 0]), 3.0, 40)
-    an = pipeline.analyse_object(make_obj(m), Settings())
-    assert len(an.holes) == 1 and an.holes[0].status == "candidate"
+    return (block - wedge) - b.cylinder(np.array([15, 15, 15.0]), np.array([0, 1.0, 0]), 3.0, 40)
+
+
+def test_short_exit_at_open_end_is_allowed():
+    """Oberseite fällt zum Lochende hin ab: die Teardrop-Spitze tritt auf den letzten ~2 mm oben
+    aus – wie ein schräg austretendes Loch, kein Durchbruch. Der Rest des Lochs wird geprüft."""
+    m = _sloped_top_block()
+    an, res = analyse_apply(m)
     h = an.holes[0]
-    assert h.end_hi == pytest.approx(h.t_hi, abs=0.05)       # gerades Ende: keine Austrittszone
-    assert h.end_lo - h.t_lo < 1.0                           # schräges Ende: nur kurze Austrittszone
-    opts = an.options[h.index]
-    # Teardrop-Spitze (z = 19,2) liegt bei y < 2 über der Oberseite: muss als Durchbruch erkannt werden
+    assert h.end_hi == pytest.approx(h.t_hi, abs=0.05) and h.end_lo - h.t_lo < 1.0
+    assert an.options[h.index]["teardrop"][0]
+    assert res.decisions[0].shape == "teardrop"
+    check_result(m, res)
+
+
+def test_breakthrough_in_the_middle_is_rejected():
+    """Eine Kerbe in der Oberseite über der Lochmitte: Durchbruch dort bleibt ein Fehler."""
+    groove = mf.Manifold.extrude(mf.CrossSection([[(12, 30.5), (15, 17.5), (18, 30.5)]]), 40).transform(
+        np.array([[0, 0, 1, -5.0], [1, 0, 0, 0], [0, 1, 0, 0]]))
+    m = (b.box((30.0, 30.0, 30.0)) - groove) - b.cylinder(np.array([15, 15, 15.0]), np.array([0, 1.0, 0]), 3.0, 40)
+    an = pipeline.analyse_object(make_obj(m), Settings())
+    opts = an.options[an.holes[0].index]
     assert not opts["teardrop"][0] and roof.short_reason(opts["teardrop"][1]) == "bricht durch"
 
 

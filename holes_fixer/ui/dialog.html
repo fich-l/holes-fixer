@@ -104,7 +104,7 @@
     <span style="width:6px"></span>
     <button id="vb_full" class="on">Ganz</button><button id="vb_half" title="Längs durch die Lochachse aufgeschnitten">Schnitt</button>
     <button id="vb_reset" title="Ansicht zurücksetzen">⟲</button>
-    <span class="small legend"><i style="background:#ff8a3d"></i>neu<i style="background:#5b9bd5"></i>Loch<i style="background:#b9bec3"></i>Original<i style="background:#dfe6ee"></i>Schnittebene</span>
+    <span class="small legend"><i style="background:#5b9bd5"></i>Loch<i style="background:#b9bec3"></i>Original<i style="background:#dfe6ee"></i>Schnittebene</span>
   </div>
   <div id="vinfo" class="small">Zeile anklicken, um ein Loch anzusehen. Ziehen: drehen · Rad: zoomen · Doppelklick: zurücksetzen</div>
 </div>
@@ -301,7 +301,8 @@ function requestPreview(key) {
 
 const Viewer = (() => {
   const canvas = $("gl");
-  const COLORS = [[0.73, 0.75, 0.77], [1.0, 0.54, 0.24], [0.87, 0.90, 0.93], [0.36, 0.61, 0.84]];
+  // 0 Original, 1 neue Fläche (wie Original), 2 Schnittebene, 3 gewähltes Loch
+  const COLORS = [[0.73, 0.75, 0.77], [0.73, 0.75, 0.77], [0.87, 0.90, 0.93], [0.36, 0.61, 0.84]];
   let gl = null, prog = null, buf = null, count = 0, ctx2d = null, tris2d = null;
   let data = null, mode = "after", variant = "full", yaw = 0, pitch = 0, dist = 10, home = null, R = 5, EXT = 50;
 

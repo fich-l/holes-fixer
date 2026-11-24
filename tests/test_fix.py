@@ -43,18 +43,10 @@ def inside_cut_regions(points, decisions, tol=1e-3):
             e = q - p
             nrm = np.array([e[1], -e[0]]) / np.linalg.norm(e)
             ok &= (x - p[0]) * nrm[0] + (y - p[1]) * nrm[1] <= tol
-        ok &= (t >= h.t_lo - roof.END_MARGIN_MM - tol) & (t <= h.t_hi + roof.END_MARGIN_MM + tol)
+        ext_lo = roof.END_MARGIN_MM + (h.cone_lo[0] if h.cone_lo else 0.0)
+        ext_hi = roof.END_MARGIN_MM + (h.cone_hi[0] if h.cone_hi else 0.0)
+        ok &= (t >= h.t_lo - ext_lo - tol) & (t <= h.t_hi + ext_hi + tol)
         out |= ok
-        # Senkung: Dach wächst mit; erlaubt ist die obere Teardrop-Hülle des Senkungsradius
-        for end, cone in (("lo", h.cone_lo), ("hi", h.cone_hi)):
-            if cone is None:
-                continue
-            k = (cone[1] - h.radius) / cone[0]
-            dd = (h.t_lo - t) if end == "lo" else (t - h.t_hi)
-            rho = h.radius + k * np.clip(dd, 0, None)
-            inside = (dd >= -tol) & (dd <= cone[0] + roof.END_MARGIN_MM + tol)
-            inside &= np.hypot(x, y) <= (rho + roof.FLARE_CLEARANCE_MM) * np.sqrt(2) + 0.1
-            out |= inside
     return out
 
 
@@ -208,31 +200,35 @@ def test_profiles():
 
 
 def test_countersunk_hole_gets_teardrop():
+    """Teardrop als einfacher Extrude durchs ganze Loch, auch durch die Senkung."""
     m = b.plate_with_countersunk_hole()
     an, res = analyse_apply(m)
     assert [(d.fixable, d.shape) for d in res.decisions] == [(True, "teardrop")]
     v, f = check_result(m, res)
     h = res.decisions[0].hole
     assert h.cone_lo == pytest.approx((2.25, 4.5), abs=0.05)
-    # Dachspitze auch in der Senkung bei √2·ρ: Senkung von x = 0 (ρ = 4.5) bis x = 2.25 (ρ = 2.25)
-    for x_probe, rho in ((3.0, 2.25), (2.25, 2.25), (1.5, 3.0), (0.75, 3.75)):
+    # Senkung: x = 0 (ρ = 4.5) bis x = 2.25 (ρ = 2.25); Dachspitze bei r·√2 = 3.18.
+    # Wo die Senkung enger ist als die Spitze, entsteht die Kerbe, sonst bleibt die Senkung rund.
+    apex = 2.25 * np.sqrt(2)
+    for x_probe, rho in ((3.0, 2.25), (2.25, 2.25), (1.5, 3.0), (0.75, 3.75), (0.25, 4.25)):
         zs = np.arange(15, 22, 0.01)
         pts = np.column_stack([np.full_like(zs, x_probe), np.full_like(zs, 15.0), zs])
         top = zs[~meshutil.points_inside(v, f, pts)].max()
-        assert top == pytest.approx(15 + (rho + roof.FLARE_CLEARANCE_MM) * np.sqrt(2), abs=0.08)
+        assert top == pytest.approx(15 + max(apex, rho), abs=0.03)
 
 
-def test_side_breaking_countersink_has_straight_flanks():
-    """Wo die Senkung seitlich ausbricht, darf das Dach nicht verbogen werden (Zickzack)."""
+def test_side_breaking_countersink_gets_straight_extrude():
+    """Senkung bricht seitlich aus: das Prisma läuft trotzdem gerade durch."""
     m = b.plate_with_side_breaking_countersink()
     an, res = analyse_apply(m)
     assert [(d.fixable, d.shape) for d in res.decisions] == [(True, "teardrop")]
     v, f = check_result(m, res)
-    # Senkung: x = 0 (ρ = 4.5) bis x = 2.25 (ρ = 2.25); bei x = 0.5 ist ρ = 4.0 -> seitlich offen (y = 0)
-    x0, rho = 0.5, 4.0
-    apex = 15 + (rho + roof.FLARE_CLEARANCE_MM) * np.sqrt(2)
-    for dy in (0.0, 1.0, 2.0):   # zur geschlossenen Seite (+y): gerade 45°-Flanke
-        zs = np.arange(15, 23, 0.01)
-        pts = np.column_stack([np.full_like(zs, x0), np.full_like(zs, 4.0 + dy), zs])
-        top = zs[~meshutil.points_inside(v, f, pts)].max()
-        assert top == pytest.approx(apex - dy, abs=0.1)
+    apex = 2.25 * np.sqrt(2)
+    for x_probe in (3.0, 2.0, 1.6):           # Zylinder und Grund der Senkung (ρ < Spitze)
+        for dy in (0.0, 1.0):                 # Spitze und 45°-Flanke
+            zs = np.arange(15, 22, 0.01)
+            pts = np.column_stack([np.full_like(zs, x_probe), np.full_like(zs, 4.0 + dy), zs])
+            top = zs[~meshutil.points_inside(v, f, pts)].max()
+            rho = 4.5 - x_probe if x_probe < 2.25 else 2.25
+            cone_top = np.sqrt(max(rho ** 2 - dy ** 2, 0))
+            assert top == pytest.approx(15 + max(apex - dy, cone_top), abs=0.03)

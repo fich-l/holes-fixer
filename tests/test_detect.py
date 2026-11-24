@@ -110,3 +110,9 @@ def test_countersunk_hole_found():
     assert abs(h.axis[0]) == pytest.approx(1.0, abs=1e-6)
     assert h.depth == pytest.approx(4.0 - 2.25, abs=0.05)
     assert h.open_lo and h.open_hi
+    assert h.cone_lo == pytest.approx((2.25, 4.5), abs=0.05) and h.cone_hi is None
+
+
+def test_plain_hole_has_no_countersink():
+    h = holes_of(b.box_with_hole())[0]
+    assert h.cone_lo is None and h.cone_hi is None

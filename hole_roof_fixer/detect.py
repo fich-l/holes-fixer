@@ -54,6 +54,11 @@ class Hole:
     status: str = STATUS_CANDIDATE
     reason: str = ""
     index: int = 0
+    # Koaxiale Senkung/Fase an einem Ende: (Länge entlang der Achse nach außen, Endradius)
+    cone_lo: tuple[float, float] | None = None
+    cone_hi: tuple[float, float] | None = None
+    cone_open_lo: bool = True
+    cone_open_hi: bool = True
 
     @property
     def diameter(self) -> float:
@@ -234,9 +239,20 @@ def detect_holes(v: np.ndarray, f: np.ndarray, settings: Settings) -> list[Hole]
                 holes.append(hole)
     holes = _dedupe(holes)
 
-    # Enden bestimmen (Punkt-in-Körper-Test) und Filter anwenden
+    # Enden bestimmen (Punkt-in-Körper-Test), Senkungen suchen und Filter anwenden
+    all_adj: dict[int, list[int]] = {}
+    for a, b in pairs.tolist():
+        all_adj.setdefault(a, []).append(b)
+        all_adj.setdefault(b, []).append(a)
     for hole in holes:
         hole.open_lo, hole.open_hi = _open_ends(v, f, hole)
+        if hole.status == STATUS_CANDIDATE:
+            for end in ("lo", "hi"):
+                if getattr(hole, f"open_{end}"):
+                    cone = _find_cone(v, f, n, all_adj, hole, end)
+                    if cone is not None:
+                        setattr(hole, f"cone_{end}", cone)
+                        setattr(hole, f"cone_open_{end}", _cone_open(v, f, hole, end, cone))
         if hole.status == STATUS_CANDIDATE:
             d = hole.diameter
             if settings.min_diameter_enabled and d < settings.min_diameter_mm - 1e-9:
@@ -248,6 +264,95 @@ def detect_holes(v: np.ndarray, f: np.ndarray, settings: Settings) -> list[Hole]
     for i, hole in enumerate(holes, 1):
         hole.index = i
     return holes
+
+
+CONE_MIN_SLOPE = math.tan(math.radians(15.0))   # flacher: eher Lochwand-Toleranz als Senkung
+CONE_MAX_SLOPE = math.tan(math.radians(75.0))   # steiler: eher Planfläche (Stufenbohrung)
+
+
+def _find_cone(v, f, n, adj, hole: Hole, end: str) -> tuple[float, float] | None:
+    """Sich nach außen aufweitende Fläche (Senkung/Fase) am Lochende suchen.
+
+    Gesucht werden zusammenhängende Facetten, die an den Lochrand anschließen, zur Achse
+    und zur Öffnung hin zeigen und deren Steigung dρ/dd zwischen 15° und 75° liegt. Die
+    Senkung muss kein exakter Kegel sein (bei schräger Austrittsfläche ist sie es oft nicht).
+    Maßgeblich für das Dach ist die Mantellinie oben (Richtung `up`): Rückgabe ist deren
+    Länge entlang der Achse und der Radius am Ende, oder None."""
+    sign = -1.0 if end == "lo" else 1.0
+    t_end = hole.t_lo if end == "lo" else hole.t_hi
+    r = hole.radius
+    tol = max(0.05, 0.03 * r)
+
+    def geom(fi):
+        p = v[f[fi]] - hole.center
+        t = p @ hole.axis
+        rad = p - np.outer(t, hole.axis)
+        return sign * (t - t_end), np.linalg.norm(rad, axis=1), rad
+
+    def flaring(fi):
+        nn = n[fi]
+        c = v[f[fi]].mean(axis=0) - hole.center
+        rad = c - (c @ hole.axis) * hole.axis
+        rl = np.linalg.norm(rad)
+        if rl < 1e-9:
+            return False
+        n_rad = float(nn @ rad) / rl
+        n_ax = sign * float(nn @ hole.axis)
+        if n_rad > -0.1 or n_ax <= 0:   # zeigt zur Achse und zur Öffnung hin
+            return False
+        if not CONE_MIN_SLOPE <= n_ax / -n_rad <= CONE_MAX_SLOPE:
+            return False
+        d, rho, _ = geom(fi)
+        return d.min() > -tol and rho.min() > r - tol
+
+    hole_faces = set(hole.face_ids.tolist())
+    rim = [fi for fi in hole_faces if geom(fi)[0].max() > -tol]
+    todo = [nb for fi in rim for nb in adj.get(fi, ()) if nb not in hole_faces and flaring(nb)]
+    accepted = set(todo)
+    while todo:
+        cur = todo.pop()
+        for nb in adj.get(cur, ()):
+            if nb not in accepted and nb not in hole_faces and flaring(nb):
+                accepted.add(nb)
+                todo.append(nb)
+    if len(accepted) < 3:
+        return None
+    acc = np.array(sorted(accepted))
+    # Die Senkung muss die Decke abdecken (±45° um die Dachrichtung); unten darf sie fehlen
+    cent = v[f[acc]].mean(axis=1) - hole.center
+    az = np.degrees(np.arctan2(cent @ hole.side, cent @ hole.up))
+    top_az = np.sort(az[np.abs(az) <= 60.0])
+    if len(top_az) < 2 or top_az[0] > -40.0 or top_az[-1] < 40.0 or np.diff(top_az).max() > 30.0:
+        return None
+    # Mantellinie oben: Steigung und Länge an den Vertices nahe der Dachrichtung
+    pts = []
+    for fi in acc:
+        d, rho, rad = geom(fi)
+        for di, ri, vi in zip(d, rho, rad):
+            if ri > 1e-9:
+                pts.append((di, ri, math.degrees(math.acos(float(np.clip((vi @ hole.up) / ri, -1, 1))))))
+    pts = np.array(pts)
+    for lim in (10.0, 25.0):
+        top = pts[(pts[:, 2] <= lim) & (pts[:, 0] > 0.1)]
+        if len(top):
+            break
+    else:
+        return None
+    k = float(np.median((top[:, 1] - r) / top[:, 0]))
+    length = float(top[:, 0].max())
+    if length < 0.05 or not CONE_MIN_SLOPE <= k <= CONE_MAX_SLOPE:
+        return None
+    return length, r + k * length
+
+
+def _cone_open(v, f, hole: Hole, end: str, cone: tuple[float, float]) -> bool:
+    """Öffnet sich der Kegel an seinem äußeren Ende ins Freie?"""
+    sign = -1.0 if end == "lo" else 1.0
+    t_end = (hole.t_lo if end == "lo" else hole.t_hi) + sign * (cone[0] + max(0.2, 0.05 * cone[1]))
+    rr = 0.5 * cone[1]
+    pts = np.array([hole.point(t_end) + o for o in
+                    (np.zeros(3), rr * hole.side, -rr * hole.side, rr * hole.up, -rr * hole.up)])
+    return int(meshutil.points_inside(v, f, pts).sum()) <= 2
 
 
 def _dedupe(holes: list[Hole]) -> list[Hole]:

@@ -45,6 +45,16 @@ def inside_cut_regions(points, decisions, tol=1e-3):
             ok &= (x - p[0]) * nrm[0] + (y - p[1]) * nrm[1] <= tol
         ok &= (t >= h.t_lo - roof.END_MARGIN_MM - tol) & (t <= h.t_hi + roof.END_MARGIN_MM + tol)
         out |= ok
+        # Senkung: Dach wächst mit; erlaubt ist die obere Teardrop-Hülle des Senkungsradius
+        for end, cone in (("lo", h.cone_lo), ("hi", h.cone_hi)):
+            if cone is None:
+                continue
+            k = (cone[1] - h.radius) / cone[0]
+            dd = (h.t_lo - t) if end == "lo" else (t - h.t_hi)
+            rho = h.radius + k * np.clip(dd, 0, None)
+            inside = (dd >= -tol) & (dd <= cone[0] + roof.END_MARGIN_MM + tol)
+            inside &= np.hypot(x, y) <= rho * np.sqrt(2) + 0.1
+            out |= inside
     return out
 
 
@@ -197,4 +207,12 @@ def test_countersunk_hole_gets_teardrop():
     m = b.plate_with_countersunk_hole()
     an, res = analyse_apply(m)
     assert [(d.fixable, d.shape) for d in res.decisions] == [(True, "teardrop")]
-    check_result(m, res)
+    v, f = check_result(m, res)
+    h = res.decisions[0].hole
+    assert h.cone_lo == pytest.approx((2.25, 4.5), abs=0.05)
+    # Dachspitze auch in der Senkung bei √2·ρ: Senkung von x = 0 (ρ = 4.5) bis x = 2.25 (ρ = 2.25)
+    for x_probe, rho in ((3.0, 2.25), (2.25, 2.25), (1.5, 3.0), (0.75, 3.75)):
+        zs = np.arange(15, 22, 0.01)
+        pts = np.column_stack([np.full_like(zs, x_probe), np.full_like(zs, 15.0), zs])
+        top = zs[~meshutil.points_inside(v, f, pts)].max()
+        assert top == pytest.approx(15 + rho * np.sqrt(2), abs=0.08)

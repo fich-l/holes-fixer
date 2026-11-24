@@ -78,6 +78,8 @@ fragt Orca einmal nach dem genauen `open`-Aufruf.
     Dreiecke, die entlang der Achse zeigen.
   - Zusätzlich liefern die Knickkanten zwischen den Facetten Achskandidaten. So werden auch
     Löcher gefunden, die über eine flache Kante (z. B. 45°-Senkung) mit Nachbarflächen verschmolzen sind.
+  - Schließt an ein Lochende eine Senkung oder Fase an (sich aufweitende Fläche, 15–75°), wird
+    sie dem Loch zugeordnet. Bericht: „mit Senkung“.
   - Danach folgen ein Kreisfit und die Unterscheidung konkav (Loch) / konvex (Zapfen).
   - Ob ein Loch kritisch ist, ergibt sich aus den echten Facettennormalen.
   - Ob ein Ende offen ist, klärt ein Punkt-in-Körper-Test.
@@ -88,6 +90,10 @@ fragt Orca einmal nach dem genauen `open`-Aufruf.
     - bei Durchgangslöchern 1 mm über die Austrittsflächen hinaus,
     - bei Sacklöchern genau bis zum Boden.
   - Abgezogen wird mit `manifold3d`; das Ergebnis ist garantiert manifold.
+  - In einer Senkung läuft das Dach mit: Das Plugin schneidet den echten Hohlraum in 0,2-mm-Scheiben
+    und legt auf jede Kontur ein Dach mit den gewählten Flanken. Das passt auch bei schiefen oder
+    versetzten Senkungen. Wo die Senkung seitlich ins Freie austritt, wird nicht mehr geprüft
+    (Austrittszone).
 - **Platzprüfung:**
   1. Der Dachbereich (Profil minus Lochkreis) muss vollständig im aktuellen Körper liegen,
      sonst gilt das Loch als „Durchbruch“ (nach außen, in Loch #k oder in das neue Dach eines

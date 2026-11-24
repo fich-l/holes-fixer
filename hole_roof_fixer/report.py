@@ -16,7 +16,10 @@ def axis_text(h) -> str:
 
 
 def type_text(h) -> str:
-    return f"Durchgang, {h.depth:.1f} mm" if h.through else f"Sackloch, {h.depth:.1f} mm tief"
+    base = f"Durchgang, {h.depth:.1f} mm" if h.through else f"Sackloch, {h.depth:.1f} mm tief"
+    if getattr(h, "cone_lo", None) is not None or getattr(h, "cone_hi", None) is not None:
+        base += ", mit Senkung"
+    return base
 
 
 def _profile_svg(shape: str | None, h, settings: Settings) -> dict:

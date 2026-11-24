@@ -106,6 +106,81 @@ def _prism(cs: mf.CrossSection, hole: detect.Hole, t0: float, t1: float) -> mf.M
     return mf.Manifold.extrude(cs, t1 - t0).transform(_frame(hole, t0))
 
 
+FLARE_STEP_MM = 0.2          # Scheibenabstand in der Senkung
+FLARE_EDGE_MM = 0.15         # Prüfabstand zum Übergang Zylinder/Senkung
+
+
+def _flare_t(hole: detect.Hole, end: str, d: float) -> float:
+    return hole.t_lo - d if end == "lo" else hole.t_hi + d
+
+
+def section_roof(pts: np.ndarray, shape: str, theta_deg: float, cap_height: float) -> np.ndarray | None:
+    """Dachprofil über einer beliebigen (konvexen) Hohlraumkontur `pts` (Querschnittskoordinaten).
+
+    Teardrop: Flanken unter theta tangential an die Kontur, Spitze im Schnittpunkt.
+    Gekappt: wie Teardrop, oberhalb von Konturoberkante + cap_height abgeschnitten.
+    Flach: waagerechtes Dach auf Höhe der Konturoberkante über die volle Breite."""
+    th = math.radians(theta_deg)
+    y_top = float(pts[:, 1].max())
+    if shape == "flat":
+        extra = np.array([[pts[:, 0].min(), y_top], [pts[:, 0].max(), y_top]])
+        return _hull(np.vstack([pts, extra]))
+    c1 = float(np.max(pts[:, 0] * math.cos(th) + pts[:, 1] * math.sin(th)))
+    c2 = float(np.max(-pts[:, 0] * math.cos(th) + pts[:, 1] * math.sin(th)))
+    apex = np.array([[(c1 - c2) / (2 * math.cos(th)), (c1 + c2) / (2 * math.sin(th))]])
+    poly = _hull(np.vstack([pts, apex]))
+    if shape == "capped":
+        if y_top + cap_height >= apex[0, 1] - 1e-6:
+            return poly
+        poly = _clip_below(poly, y_top + cap_height)
+    return poly
+
+
+def _to_world(poly: np.ndarray, hole: detect.Hole, t: float) -> np.ndarray:
+    f = _frame(hole, t)
+    return np.column_stack([poly, np.zeros(len(poly))]) @ f[:, :3].T + f[:, 3]
+
+
+def flare_sections(solid: mf.Manifold, hole: detect.Hole, end: str, length: float, r_end: float):
+    """Hohlraumkontur der Senkung in Scheiben: Liste (d, obere Kontur (N,2), ganzer Hohlraum
+    als CrossSection, seitlich offen?).
+
+    Die Kontur stammt aus dem echten Körper, deshalb passt das Dach auch bei schiefen oder
+    versetzten Senkungen."""
+    f = _frame(hole, hole.t_lo if end == "lo" else hole.t_hi)
+    rot = f[:, :3]
+    inv = np.hstack([rot.T, (-rot.T @ f[:, 3])[:, None]])
+    local = solid.transform(inv)
+    zsign = -1.0 if end == "lo" else 1.0
+    bound = 1.5 * r_end + 1.0
+    box = mf.CrossSection.square((2 * bound, 2 * bound), True)
+    upper = mf.CrossSection.square((2 * bound, bound)).translate((-bound, 0.0))
+    probe = mf.CrossSection.circle(min(0.1, 0.2 * hole.radius), 16)
+    n = max(4, int(math.ceil(length / FLARE_STEP_MM)))
+    strip_w = max(0.05, 0.05 * hole.radius)
+    strip = mf.CrossSection.square((2 * strip_w, bound)).translate((-strip_w, 0.0))
+    out = []
+    for d in np.linspace(min(0.02, 0.2 * length), length, n):
+        void = box - local.slice(zsign * float(d))
+        comp = [c for c in void.decompose() if not (c ^ probe).is_empty()]
+        if not comp:
+            continue
+        whole = comp[0] ^ mf.CrossSection.circle(bound, 128)
+        full = whole ^ upper
+        top = full ^ strip
+        if top.is_empty():
+            continue
+        rho_top = float(top.bounds()[3])
+        clip = full ^ mf.CrossSection.circle(1.02 * rho_top + 0.02, 128)
+        polys = [np.asarray(p) for p in clip.to_polygons() if len(p)]
+        if not polys:
+            continue
+        # seitlich offen: Kontur deutlich größer als der Halbkreis mit Deckenradius
+        opened = full.area() > 1.3 * 0.5 * math.pi * rho_top ** 2
+        out.append((float(d), _hull(np.vstack(polys)), whole, opened))
+    return out
+
+
 def _disk(r: float) -> mf.CrossSection:
     return mf.CrossSection([_circle(r * 1.0005)])
 
@@ -150,10 +225,15 @@ def _check_range(hole: detect.Hole, poly: np.ndarray) -> tuple[float, float]:
     Dort ragt der Dachkörper zwangsläufig ins Freie, das ist kein Durchbruch."""
     reach = float(np.max(np.hypot(poly[:, 0], poly[:, 1]))) / hole.radius
     lo, hi = hole.t_lo, hole.t_hi
-    if hole.open_lo:
+    if hole.open_lo and hole.cone_lo is None:
         lo = hole.end_lo + (hole.end_lo - hole.t_lo) * (reach - 1.0) + 0.05
-    if hole.open_hi:
+    if hole.open_hi and hole.cone_hi is None:
         hi = hole.end_hi - (hole.t_hi - hole.end_hi) * (reach - 1.0) - 0.05
+    # Übergang in eine Senkung: Ring oft minimal schief, die Senkung prüft ihren Teil selbst
+    if hole.cone_lo is not None:
+        lo = hole.t_lo + FLARE_EDGE_MM
+    if hole.cone_hi is not None:
+        hi = hole.t_hi - FLARE_EDGE_MM
     if hi - lo < 0.1:
         mid = 0.5 * (hole.end_lo + hole.end_hi)
         lo, hi = mid - 0.05, mid + 0.05
@@ -209,32 +289,73 @@ def plan_holes(solid: mf.Manifold, holes: list[detect.Hole], settings: Settings,
             roof_cs = cut_cs - disk
             lo, hi = hole.t_lo, hole.t_hi
             c_lo, c_hi = _check_range(hole, poly)
+            poly_of = lambda rr, _s=shape: roof_profile(_s, rr, theta, settings.cap_height_mm)
+
+            flares = []
+            for e, c, op in (("lo", hole.cone_lo, hole.cone_open_lo), ("hi", hole.cone_hi, hole.cone_open_hi)):
+                if c is None:
+                    continue
+                secs = flare_sections(current, hole, e, c[0], c[1])
+                roofs = [(d, pts, full, opened, section_roof(pts, shape, theta, settings.cap_height_mm))
+                         for d, pts, full, opened in secs]
+                flares.append((e, c, op, roofs))
             roof = _prism(roof_cs, hole, c_lo, c_hi)
+            f_roof, f_band = [], []
+            for e, c, op, roofs in flares:
+                d_chk = c[0] * (0.75 if op else 1.0)
+                for d, pts, full, opened, rp in roofs:
+                    if d > d_chk or opened:
+                        break  # Austrittszone der Senkung: dort ragt das Dach zwangsläufig ins Freie
+                    rcs = mf.CrossSection([rp]) - full
+                    # Scheibe nur zum Zylinder hin: dort ist die Senkung enger als bei d
+                    step = min(FLARE_STEP_MM, d)
+                    t_a = _flare_t(hole, e, d) - (0.0 if e == "lo" else step)
+                    f_roof.append(_prism(rcs, hole, t_a, t_a + step))
+                    if w > 0:
+                        bcs = rcs.offset(w, mf.JoinType.Round, 2.0, 64) - full
+                        f_band.append(_prism(bcs, hole, t_a, t_a + step))
+            f_roof = mf.Manifold.batch_boolean(f_roof, mf.OpType.Add) if f_roof else mf.Manifold()
             escape = roof - current
-            if _vol(escape) > _tol(_vol(roof)):
-                where = _blockers(escape, others)
+            f_escape = f_roof - current
+            if (_vol(escape) > _tol(_vol(roof))
+                    or _vol(f_escape) > 0.02 * _vol(f_roof) + _tol(0)):
+                where = _blockers(escape + f_escape, others)
                 decision.attempts.append(Attempt(shape, False, REASON_BREAKTHROUGH + (f" in {where}" if where else " nach außen")))
                 continue
             if w > 0:
                 band_cs = roof_cs.offset(w, mf.JoinType.Round, 2.0, 64) - disk
                 band = _prism(band_cs, hole, c_lo, c_hi)
                 thin = band - current
-                if _vol(thin) > _tol(_vol(band)):
-                    where = _blockers(thin, others)
+                f_band = mf.Manifold.batch_boolean(f_band, mf.OpType.Add) if f_band else mf.Manifold()
+                f_thin = f_band - current
+                if _vol(thin) > _tol(_vol(band)) or _vol(f_thin) > 0.02 * _vol(f_band) + _tol(0):
+                    where = _blockers(thin + f_thin, others)
                     decision.attempts.append(Attempt(shape, False, REASON_WALL + (f" zu {where}" if where else " zur Außenfläche")))
                     continue
             # Schnittkörper an freien Enden etwas verlängern (sauberer Austritt)
             ext_lo = _prism(cut_cs, hole, lo - END_MARGIN_MM, lo)
             ext_hi = _prism(cut_cs, hole, hi, hi + END_MARGIN_MM)
-            t0 = lo - END_MARGIN_MM if _vol(ext_lo ^ current) < _tol(0) else lo
-            t1 = hi + END_MARGIN_MM if _vol(ext_hi ^ current) < _tol(0) else hi
+            t0 = lo - END_MARGIN_MM if hole.cone_lo is None and _vol(ext_lo ^ current) < _tol(0) else lo
+            t1 = hi + END_MARGIN_MM if hole.cone_hi is None and _vol(ext_hi ^ current) < _tol(0) else hi
             cut = _prism(cut_cs, hole, t0, t1)
+            for e, c, op, roofs in flares:
+                chain = [(0.0, poly)] + [(d, rp) for d, _, _, _, rp in roofs]
+                segs = [mf.Manifold.hull_points(np.vstack([_to_world(p0, hole, _flare_t(hole, e, d0)),
+                                                           _to_world(p1, hole, _flare_t(hole, e, d1))]))
+                        for (d0, p0), (d1, p1) in zip(chain[:-1], chain[1:])]
+                if op and roofs:
+                    d_last, p_last = chain[-1]
+                    ext = _prism(mf.CrossSection([p_last]), hole,
+                                 *sorted((_flare_t(hole, e, d_last), _flare_t(hole, e, d_last + END_MARGIN_MM))))
+                    if _vol(ext ^ current) < _tol(0):
+                        segs.append(ext)
+                cut = mf.Manifold.batch_boolean([cut] + segs, mf.OpType.Add)
             current = current - cut
             decision.fixable = True
             decision.shape = shape
             decision.cut = cut
             decision.attempts.append(Attempt(shape, True))
-            roof_bodies.append((f"Dach von Loch #{hole.index}", _prism(roof_cs, hole, lo, hi)))
+            roof_bodies.append((f"Dach von Loch #{hole.index}", _prism(roof_cs, hole, lo, hi) + f_roof))
             break
         if not decision.fixable:
             last = decision.attempts[-1] if decision.attempts else None

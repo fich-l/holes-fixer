@@ -261,7 +261,7 @@ class Session:
         wd = work_dir()
         wd.mkdir(parents=True, exist_ok=True)
         model = orca.host.model()
-        # Weg B: Projektkopie + neue Platte
+        # Weg B: Projektkopie + Kopie jeder betroffenen Platte
         if self.export_path is not None:
             try:
                 new_objs = []
@@ -272,13 +272,16 @@ class Session:
                                                          r.analysis.obj.volume_count or len(r.analysis.obj.parts),
                                                          parts))
                 dst = wd / PROJECT_NAME
-                info = project3mf.add_plate_with_objects(str(self.export_path), str(dst),
-                                                         len(model.objects()), new_objs)
+                info = project3mf.add_plates_with_objects(str(self.export_path), str(dst),
+                                                          len(model.objects()), new_objs)
                 self.to_open = [dst]
-                msg = (f"Projekt mit neuer Platte {info.plate_number} gespeichert. Orca öffnet es; "
-                       "je nach Einstellung „Einzelinstanz“ in einem neuen Fenster oder mit Rückfrage.")
+                pairs = ", ".join(f"Platte {n} (Kopie von Platte {s})"
+                                  for n, s in zip(info.plate_numbers, info.source_plates))
+                msg = (f"Projekt gespeichert mit {pairs}: alle Teile an derselben Stelle, angepasste "
+                       "mit „(Hole Fixer)“ im Namen. Orca öffnet es; je nach Einstellung „Einzelinstanz“ "
+                       "in einem neuen Fenster oder mit Rückfrage.")
                 if info.moved_existing:
-                    msg += " Hinweis: Durch die zusätzliche Platte hat Orca das Plattenraster umgestellt."
+                    msg += " Hinweis: Durch die zusätzlichen Platten hat Orca das Plattenraster umgestellt."
                 return {"method": "B", "files": [str(dst)], "message": msg}
             except project3mf.ProjectEditError as exc:
                 fallback_reason = str(exc)

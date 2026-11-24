@@ -1,7 +1,8 @@
-"""3MF-Projekt (OrcaSlicer/BambuStudio-Format) um eine Platte mit korrigierten Objekten erweitern.
+"""3MF-Projekt (OrcaSlicer/BambuStudio-Format) um Platten mit korrigierten Objekten erweitern.
 
 Weg B: Orca exportiert das aktuelle Projekt (Plater.export_3mf_copy). Diese Datei wird
-hier um neue Objekte und eine neue Platte ergänzt; die Originale bleiben unverändert.
+hier ergänzt: je Platte mit einem geänderten Objekt eine Kopie dieser Platte (alle Objekte an
+derselben Stelle, geänderte mit neuer Geometrie); die Originale bleiben unverändert.
 
 Format (aus bbs_3mf.cpp, Orca 2.5.2):
 - 3D/3dmodel.model: pro Modellobjekt ein <object> mit <components>, eine Komponente je
@@ -122,13 +123,30 @@ _OBJECT_FILE_TAIL = " </resources>\n <build/>\n</model>\n"
 
 @dataclass
 class EditResult:
-    plate_number: int               # 1-basiert
-    object_count: int
+    plate_numbers: list[int]        # neue Platten, 1-basiert
+    source_plates: list[int]        # zugehörige Quellplatten, 1-basiert
+    object_count: int               # Objekte auf den neuen Platten (geändert + mitkopiert)
     moved_existing: bool            # vorhandene Platten wurden im Raster verschoben
 
+    @property
+    def plate_number(self) -> int:
+        return self.plate_numbers[0]
 
-def add_plate_with_objects(src: str, dst: str, expected_objects: int, new_objects: list[NewObject],
-                           plate_name: str = "Hole Fixer") -> EditResult:
+
+_THUMB_KEYS = (("thumbnail_file", "Metadata/plate_{}.png"), ("thumbnail_no_light_file", "Metadata/plate_no_light_{}.png"),
+               ("top_file", "Metadata/top_{}.png"), ("pick_file", "Metadata/pick_{}.png"))
+_PLATE_SKIP_KEYS = {"plater_id", "plater_name"} | {k for k, _ in _THUMB_KEYS}
+
+
+def add_plates_with_objects(src: str, dst: str, expected_objects: int, new_objects: list[NewObject],
+                            plate_name: str = "Hole Fixer") -> EditResult:
+    """Für jede Platte mit einem geänderten Objekt eine neue Platte anhängen.
+
+    Die neue Platte ist eine Kopie der Quellplatte: alle Objekte (Instanzen) dieser Platte an
+    derselben Stelle relativ zur Platte; geänderte Objekte mit neuer Geometrie und Namenszusatz,
+    alle anderen unverändert. Plattenspezifische Einstellungen werden übernommen. Vorhandene
+    Platten bleiben unverändert (bei geänderter Spaltenzahl des Rasters werden sie mitsamt
+    ihren Objekten verschoben, so wie Orca es tut)."""
     with zipfile.ZipFile(src) as zin:
         names = zin.namelist()
         data = {n: zin.read(n) for n in names}
@@ -149,6 +167,7 @@ def add_plate_with_objects(src: str, dst: str, expected_objects: int, new_object
                 if "<components>" in m.group(2)]
     if len(wrappers) != expected_objects:
         raise ProjectEditError(f"Projekt enthält {len(wrappers)} Objekte, Orca meldet {expected_objects}")
+    index_of = {wid: i for i, (wid, _) in enumerate(wrappers)}
 
     all_ids = [int(x) for x in re.findall(r'<object\b[^>]*\bid="(\d+)"', model)]
     for n, blob in data.items():
@@ -156,32 +175,30 @@ def add_plate_with_objects(src: str, dst: str, expected_objects: int, new_object
             all_ids += [int(x) for x in re.findall(r'<object\b[^>]*\bid="(\d+)"', blob.decode("utf-8"))]
     next_id = max(all_ids, default=0) + 1
 
-    # ---- Platten / Raster
-    plate_count = len(re.findall(r"<plate>", settings))
+    # ---- Platten / Zugehörigkeit (object_id, instance_id) -> Platte
+    plate_blocks = re.findall(r"<plate>(.*?)</plate>", settings, re.S)
+    plate_count = len(plate_blocks)
     if plate_count < 1:
         raise ProjectEditError("keine Platte im Projekt gefunden")
-    if plate_count >= MAX_PLATES:
-        raise ProjectEditError("maximale Plattenanzahl erreicht")
-    bed_w, bed_d = _bed_size(data[PROJECT_PATH])
-    sx, sy = bed_w * (1 + PLATE_GAP), bed_d * (1 + PLATE_GAP)
-    cols_old, cols_new = column_count(plate_count), column_count(plate_count + 1)
-
-    # Zugehörigkeit (object_id, instance_id) -> Platte
     membership: dict[tuple[int, int], int] = {}
-    for p_idx, block in enumerate(re.findall(r"<plate>(.*?)</plate>", settings, re.S)):
+    for p_idx, block in enumerate(plate_blocks):
         for inst in re.findall(r"<model_instance>(.*?)</model_instance>", block, re.S):
             oid = re.search(r'key="object_id" value="(\d+)"', inst)
             iid = re.search(r'key="instance_id" value="(\d+)"', inst)
             if oid and iid:
                 membership[(int(oid.group(1)), int(iid.group(1)))] = p_idx
 
-    # ---- Build-Items: vorhandene Platten ggf. verschieben
+    changed: dict[int, NewObject] = {}
+    for nobj in new_objects:
+        if not 0 <= nobj.source_index < len(wrappers):
+            raise ProjectEditError("Objektindex außerhalb des Projekts")
+        changed[nobj.source_index] = nobj
+
+    # ---- Build-Items
     build_start = model.find("<build")
     items = list(_ITEM_RE.finditer(model, build_start))
     inst_counter: dict[int, int] = {}
-    item_info: dict[tuple[int, int], np.ndarray] = {}
-    replacements: list[tuple[int, int, str]] = []
-    moved = False
+    item_tags: dict[tuple[int, int], tuple[re.Match, np.ndarray]] = {}
     for m in items:
         tag = m.group(0)
         oid = int(_attr(tag, "objectid") or -1)
@@ -190,47 +207,64 @@ def add_plate_with_objects(src: str, dst: str, expected_objects: int, new_object
         tr = [float(x) for x in (_attr(tag, "transform") or "1 0 0 0 1 0 0 0 1 0 0 0").split()]
         if len(tr) != 12:
             raise ProjectEditError("unerwartete Transformation im Build")
-        item_info[(oid, iid)] = np.array(tr)
-        plate = membership.get((oid, iid))
-        if plate is not None and cols_old != cols_new:
+        item_tags[(oid, iid)] = (m, np.array(tr))
+
+    # Quellplatten: alle Platten mit einer Instanz eines geänderten Objekts
+    source_plates = sorted({membership[key] for key in item_tags
+                            if key[0] in index_of and index_of[key[0]] in changed and key in membership})
+    if not source_plates:
+        raise ProjectEditError("geänderte Objekte liegen auf keiner Platte")
+    total = plate_count + len(source_plates)
+    if total > MAX_PLATES:
+        raise ProjectEditError("maximale Plattenanzahl erreicht")
+    bed_w, bed_d = _bed_size(data[PROJECT_PATH])
+    sx, sy = bed_w * (1 + PLATE_GAP), bed_d * (1 + PLATE_GAP)
+    cols_old, cols_new = column_count(plate_count), column_count(total)
+
+    # vorhandene Platten im neuen Raster nachführen
+    replacements: list[tuple[int, int, str]] = []
+    moved = False
+    if cols_old != cols_new:
+        for key, (m, tr) in item_tags.items():
+            plate = membership.get(key)
+            if plate is None:
+                continue
             shift = plate_origin(plate, cols_new, sx, sy) - plate_origin(plate, cols_old, sx, sy)
             if np.linalg.norm(shift) > 1e-9:
-                tr2 = list(tr)
-                tr2[9:12] = (np.array(tr[9:12]) + shift).tolist()
-                replacements.append((m.start(), m.end(), _set_attr(tag, "transform", " ".join(_fmt(x) for x in tr2))))
+                tr2 = tr.copy()
+                tr2[9:12] += shift
+                replacements.append((m.start(), m.end(), _set_attr(m.group(0), "transform", " ".join(_fmt(x) for x in tr2))))
                 moved = True
 
-    new_origin = plate_origin(plate_count, cols_new, sx, sy)
-
-    new_wrappers, new_items, new_settings_objs, new_instances, new_rels = [], [], [], [], []
+    new_wrappers, new_items, new_settings_objs, new_rels, plate_xmls = [], [], [], [], []
     files_out: dict[str, str | bytes] = {}
     rel_ids = [int(x) for x in re.findall(r'Id="rel-(\d+)"', rels)]
     next_rel = max(rel_ids, default=0) + 1
     identify = 900000
-
     settings_objects = {int(m.group(1)): m.group(0) for m in
                         re.finditer(r'<object id="(\d+)"[^>]*>.*?</object>', settings, re.S)}
+    file_counter = 0
+    object_count = 0
 
-    for k, nobj in enumerate(new_objects):
-        if not 0 <= nobj.source_index < len(wrappers):
-            raise ProjectEditError("Objektindex außerhalb des Projekts")
-        src_id, src_xml = wrappers[nobj.source_index]
+    def copy_object(obj_index: int, nobj: NewObject | None) -> int:
+        """Objekt (Hülle, Teile, Einstellungen) kopieren; Teile ggf. mit neuer Geometrie."""
+        nonlocal next_id, next_rel, file_counter
+        src_id, src_xml = wrappers[obj_index]
         comps = _COMPONENT_RE.findall(src_xml)
-        if len(comps) != nobj.volume_count:
-            raise ProjectEditError(f"Objekt {nobj.source_index + 1}: {len(comps)} Komponenten, erwartet {nobj.volume_count}")
-
+        if nobj is not None and len(comps) != nobj.volume_count:
+            raise ProjectEditError(f"Objekt {obj_index + 1}: {len(comps)} Komponenten, erwartet {nobj.volume_count}")
         wrapper_id = next_id
         next_id += 1
-        file_name = f"3D/Objects/holefix_{k + 1}_{wrapper_id}.model"
-        body_parts = []
-        new_comps = []
+        file_counter += 1
+        file_name = f"3D/Objects/holefix_{file_counter}_{wrapper_id}.model"
+        body_parts, new_comps = [], []
         part_id_map: dict[int, int] = {}
         for vi, comp in enumerate(comps):
             old_pid = int(_attr(comp, "objectid") or -1)
             pid = next_id
             next_id += 1
             part_id_map[old_pid] = pid
-            np_part = nobj.parts.get(vi)
+            np_part = nobj.parts.get(vi) if nobj is not None else None
             if np_part is not None and np_part.vertices is not None:
                 body_parts.append(_mesh_object_xml(pid, np_part.vertices, np_part.triangles))
             else:
@@ -241,7 +275,7 @@ def add_plate_with_objects(src: str, dst: str, expected_objects: int, new_object
                 om = re.search(r'<object\b[^>]*\bid="%d"[^>]*>.*?</object>' % old_pid, src_text, re.S)
                 if not om:
                     raise ProjectEditError(f"Teil {old_pid} nicht in {src_path}")
-                ox = re.sub(r'(<object\b[^>]*\bid=")\d+(")', lambda m: f"{m.group(1)}{pid}{m.group(2)}", om.group(0), count=1)
+                ox = re.sub(r'(<object\b[^>]*\bid=")\d+(")', lambda mm: f"{mm.group(1)}{pid}{mm.group(2)}", om.group(0), count=1)
                 ox = re.sub(r'p:UUID="[^"]*"', f'p:UUID="{_uuid_attr()}"', ox, count=1)
                 body_parts.append("  " + ox)
             c2 = _set_attr(comp, "p:path", "/" + file_name)
@@ -249,43 +283,80 @@ def add_plate_with_objects(src: str, dst: str, expected_objects: int, new_object
             c2 = _set_attr(c2, "p:UUID", _uuid_attr())
             new_comps.append("    " + c2)
         files_out[file_name] = _OBJECT_FILE_HEAD + "\n".join(body_parts) + "\n" + _OBJECT_FILE_TAIL
-
         head = re.match(r"<object\b[^>]*>", src_xml).group(0)
         head = _set_attr(head, "id", str(wrapper_id))
         head = _set_attr(head, "p:UUID", _uuid_attr())
         new_wrappers.append("  " + head + "\n   <components>\n" + "\n".join(new_comps) + "\n   </components>\n  </object>")
 
-        tr = item_info.get((src_id, 0))
-        if tr is None:
-            raise ProjectEditError(f"Objekt {nobj.source_index + 1} hat keine Instanz im Build")
-        old_plate = membership.get((src_id, 0), 0)
-        tr = tr.copy()
-        tr[9:12] = tr[9:12] - plate_origin(old_plate, cols_old, sx, sy) + new_origin
-        new_items.append(f'  <item objectid="{wrapper_id}" p:UUID="{_uuid_attr()}" '
-                         f'transform="{" ".join(_fmt(x) for x in tr)}" printable="1"/>')
-
-        # model_settings: Objektblock kopieren, IDs umschreiben, Quellenbezug entfernen
         sblock = settings_objects.get(src_id)
         if sblock is None:
             raise ProjectEditError(f"Objekt {src_id} fehlt in model_settings")
-        sblock = re.sub(r'(<object id=")\d+(")', lambda m: f"{m.group(1)}{wrapper_id}{m.group(2)}", sblock, count=1)
+        sblock = re.sub(r'(<object id=")\d+(")', lambda mm: f"{mm.group(1)}{wrapper_id}{mm.group(2)}", sblock, count=1)
         sblock = re.sub(r'<part id="(\d+)"',
-                        lambda m: f'<part id="{part_id_map.get(int(m.group(1)), int(m.group(1)))}"', sblock)
+                        lambda mm: f'<part id="{part_id_map.get(int(mm.group(1)), int(mm.group(1)))}"', sblock)
         sblock = re.sub(r'\s*<metadata key="source_[^"]*" value="[^"]*"/>', "", sblock)
-        name_m = re.search(r'(<metadata key="name" value=")([^"]*)("/>)', sblock)
-        if name_m:
-            sblock = sblock[:name_m.start(2)] + escape(name_m.group(2) + nobj.suffix, {'"': "&quot;"}) + sblock[name_m.end(2):]
+        if nobj is not None and nobj.suffix:
+            name_m = re.search(r'(<metadata key="name" value=")([^"]*)("/>)', sblock)
+            if name_m:
+                sblock = (sblock[:name_m.start(2)] + escape(name_m.group(2) + nobj.suffix, {'"': "&quot;"})
+                          + sblock[name_m.end(2):])
         new_settings_objs.append("  " + sblock.strip())
-        identify += 1
-        new_instances.append(
-            "    <model_instance>\n"
-            f'      <metadata key="object_id" value="{wrapper_id}"/>\n'
-            '      <metadata key="instance_id" value="0"/>\n'
-            f'      <metadata key="identify_id" value="{identify}"/>\n'
-            "    </model_instance>")
         new_rels.append(f' <Relationship Target="/{file_name}" Id="rel-{next_rel}" '
                         'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>')
         next_rel += 1
+        return wrapper_id
+
+    new_plate_numbers = []
+    for j, sp in enumerate(source_plates):
+        pn = plate_count + j + 1
+        new_plate_numbers.append(pn)
+        origin_old = plate_origin(sp, cols_old, sx, sy)
+        origin_new = plate_origin(pn - 1, cols_new, sx, sy)
+        instances_xml = []
+        for obj_index, (src_id, _) in enumerate(wrappers):
+            on_plate = sorted(iid for (oid, iid) in item_tags if oid == src_id and membership.get((oid, iid)) == sp)
+            if not on_plate:
+                continue
+            wid = copy_object(obj_index, changed.get(obj_index))
+            object_count += 1
+            for new_iid, iid in enumerate(on_plate):
+                m, tr = item_tags[(src_id, iid)]
+                tr2 = tr.copy()
+                tr2[9:12] = tr2[9:12] - origin_old + origin_new
+                printable = _attr(m.group(0), "printable") or "1"
+                new_items.append(f'  <item objectid="{wid}" p:UUID="{_uuid_attr()}" '
+                                 f'transform="{" ".join(_fmt(x) for x in tr2)}" printable="{printable}"/>')
+                identify += 1
+                instances_xml.append(
+                    "    <model_instance>\n"
+                    f'      <metadata key="object_id" value="{wid}"/>\n'
+                    f'      <metadata key="instance_id" value="{new_iid}"/>\n'
+                    f'      <metadata key="identify_id" value="{identify}"/>\n'
+                    "    </model_instance>")
+
+        # Plattenblock: Einstellungen der Quellplatte übernehmen, Name/ID/Bilder neu
+        src_block = plate_blocks[sp]
+        keep = [ln.strip() for ln in re.findall(r"<metadata\b[^>]*/>", re.sub(r"<model_instance>.*?</model_instance>", "", src_block, flags=re.S))
+                if (_attr(ln, "key") or "") not in _PLATE_SKIP_KEYS]
+        src_name = _attr(re.search(r'<metadata key="plater_name"[^>]*/>', src_block).group(0), "value") \
+            if re.search(r'<metadata key="plater_name"[^>]*/>', src_block) else ""
+        label = f"{plate_name} – {src_name}" if src_name and src_name != str(sp + 1) else f"{plate_name} – Platte {sp + 1}"
+        thumb_xml = ""
+        for key, pattern in _THUMB_KEYS:
+            src_img = pattern.format(sp + 1) if pattern.format(sp + 1) in data else pattern.format(1)
+            if src_img in data:
+                files_out[pattern.format(pn)] = data[src_img]
+                thumb_xml += f'    <metadata key="{key}" value="{pattern.format(pn)}"/>\n'
+        small = f"Metadata/plate_{sp + 1}_small.png" if f"Metadata/plate_{sp + 1}_small.png" in data else "Metadata/plate_1_small.png"
+        if small in data:
+            files_out[f"Metadata/plate_{pn}_small.png"] = data[small]
+        plate_xmls.append(
+            "\n  <plate>\n"
+            f'    <metadata key="plater_id" value="{pn}"/>\n'
+            f"    <metadata key=\"plater_name\" value={quoteattr(label)}/>\n"
+            + "".join(f"    {ln}\n" for ln in keep)
+            + thumb_xml
+            + "\n".join(instances_xml) + "\n  </plate>")
 
     # ---- 3dmodel.model zusammensetzen
     for start, end, text in sorted(replacements, reverse=True):
@@ -302,28 +373,8 @@ def add_plate_with_objects(src: str, dst: str, expected_objects: int, new_object
     first_plate = settings.find("<plate>")
     insert_at = last_obj + len("</object>") if 0 <= last_obj < first_plate else first_plate
     settings = settings[:insert_at] + "\n" + "\n".join(new_settings_objs) + settings[insert_at:]
-    # Vorschaubilder: Orca erwartet sie je Platte (sonst scheitert z. B. der Export);
-    # die Bilder der ersten Platte dienen als Platzhalter, Orca erneuert sie beim Speichern.
-    pn = plate_count + 1
-    thumb_xml = ""
-    for key, pattern in (("thumbnail_file", "Metadata/plate_{}.png"), ("thumbnail_no_light_file", "Metadata/plate_no_light_{}.png"),
-                         ("top_file", "Metadata/top_{}.png"), ("pick_file", "Metadata/pick_{}.png")):
-        src_img = pattern.format(1)
-        if src_img in data:
-            files_out[pattern.format(pn)] = data[src_img]
-            thumb_xml += f'    <metadata key="{key}" value="{pattern.format(pn)}"/>\n'
-    if "Metadata/plate_1_small.png" in data:
-        files_out[f"Metadata/plate_{pn}_small.png"] = data["Metadata/plate_1_small.png"]
     last_plate = settings.rfind("</plate>") + len("</plate>")
-    plate_xml = (
-        "\n  <plate>\n"
-        f'    <metadata key="plater_id" value="{pn}"/>\n'
-        f"    <metadata key=\"plater_name\" value={quoteattr(plate_name)}/>\n"
-        '    <metadata key="locked" value="false"/>\n'
-        + thumb_xml
-        + "\n".join(new_instances) + "\n  </plate>"
-    )
-    settings = settings[:last_plate] + plate_xml + settings[last_plate:]
+    settings = settings[:last_plate] + "".join(plate_xmls) + settings[last_plate:]
 
     # ---- rels
     if rels:
@@ -344,7 +395,7 @@ def add_plate_with_objects(src: str, dst: str, expected_objects: int, new_object
         for n, content in files_out.items():
             if n not in names:
                 zout.writestr(n, content.encode("utf-8") if isinstance(content, str) else content)
-    return EditResult(plate_count + 1, len(new_objects), moved)
+    return EditResult(new_plate_numbers, [sp + 1 for sp in source_plates], object_count, moved)
 
 
 def write_stl(path: str, v: np.ndarray, f: np.ndarray, name: str = "hole_fixer") -> None:

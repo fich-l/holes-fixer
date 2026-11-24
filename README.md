@@ -43,9 +43,11 @@ fragt Orca einmal nach dem genauen `open`-Aufruf.
    Alle anpassbaren Löcher sind vorausgewählt.
 3. **Ausgewählte anpassen**: Das Plugin prüft den Platz für jedes Loch noch einmal gegen den
    Zwischenstand und führt dann die Booleans aus.
-4. **Weg B (Standard):** Es kopiert das Projekt und hängt eine neue Platte „Hole Fixer“ mit den
-   korrigierten Objekten an. Diese Objekte haben dieselbe Lage und Orientierung, die Namen enden
-   auf „(Hole Fixer)“. Danach öffnet es die Kopie mit `open -a`.
+4. **Weg B (Standard):** Es kopiert das Projekt und hängt für **jede Platte, auf der sich ein
+   Teil geändert hat, eine Kopie dieser Platte** an („Hole Fixer – Platte n“). Die Kopie enthält
+   alle Teile der Quellplatte an derselben Stelle: angepasste mit neuer Geometrie und „(Hole
+   Fixer)“ im Namen, alle anderen unverändert. Plattenspezifische Einstellungen werden
+   übernommen. Die vorhandenen Platten bleiben unverändert. Danach öffnet es die Kopie mit `open -a`.
    - Ist in Orca **„Einzelinstanz“ aus**, öffnet die Kopie in einem *neuen Orca-Fenster*. Dein
      offenes Projekt bleibt unangetastet.
    - Ist Einzelinstanz an, fragt Orca, ob die Datei als Projekt geöffnet werden soll. Dabei wird
@@ -104,7 +106,7 @@ fragt Orca einmal nach dem genauen `open`-Aufruf.
      es als „Wandstärke“.
   3. Die Löcher werden nacheinander gegen den jeweiligen Zwischenstand geprüft.
 - **Projekt** (`project3mf.py`):
-  - Hängt neue Objekte, Teile und eine neue Platte an die exportierte 3MF an.
+  - Hängt je betroffener Platte eine Kopie-Platte mit allen ihren Objekten an die exportierte 3MF an.
   - Berechnet das Plattenraster wie Orca (Spaltenzahl aus der Plattenanzahl, Abstand =
     Bettgröße × 1,2). Wechselt die Spaltenzahl, verschiebt es vorhandene Platten mit.
 
@@ -119,7 +121,7 @@ fragt Orca einmal nach dem genauen `open`-Aufruf.
   als „unsichere Erkennung“ und ändert sie nicht.
 - Negativvolumen werden nicht berücksichtigt. Löcher, die erst durch ein Negativvolumen entstehen,
   findet das Plugin nicht.
-- Bei mehreren Instanzen wird nur Instanz 1 ausgewertet und einmal auf die neue Platte kopiert.
+- Bei mehreren Instanzen wird nur Instanz 1 ausgewertet; die korrigierte Geometrie gilt für alle Instanzen auf der Kopie-Platte.
 - Bemalung (Support, Naht, Farbe) geht an geänderten Teilen verloren. Objekt-Einstellungen
   bleiben bei Weg B erhalten.
 - Die Wandprüfung ist konservativ. Ist die vorhandene Seitenwand neben dem Loch schon dünner als

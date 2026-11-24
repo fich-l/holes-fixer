@@ -39,37 +39,50 @@ def corrected_holebox():
 def build(tmp_path, src=FIXTURE):
     pr = corrected_holebox()
     dst = tmp_path / "out.3mf"
-    info = p3.add_plate_with_objects(str(src), str(dst), 2, [p3.NewObject(0, 1, {0: p3.NewPart(pr.vertices, pr.triangles)})])
+    info = p3.add_plates_with_objects(str(src), str(dst), 2, [p3.NewObject(0, 1, {0: p3.NewPart(pr.vertices, pr.triangles)})])
     return dst, info, pr
 
 
-def test_adds_plate_and_object(tmp_path):
+def test_adds_plate_copy_with_all_objects(tmp_path):
+    """Neue Platte = Kopie der Quellplatte: geändertes Objekt + unverändertes Nachbarobjekt,
+    beide an derselben Stelle relativ zur Platte."""
     dst, info, pr = build(tmp_path)
-    assert info.plate_number == 2 and not info.moved_existing
+    assert info.plate_numbers == [2] and info.source_plates == [1] and not info.moved_existing
+    assert info.object_count == 2
     z = zipfile.ZipFile(dst)
     settings = z.read("Metadata/model_settings.config").decode()
-    assert settings.count("<plate>") == 2
+    plates = re.findall(r"<plate>(.*?)</plate>", settings, re.S)
+    assert len(plates) == 2
     assert 'value="holebox.stl (Hole Fixer)"' in settings
+    orig_settings = zipfile.ZipFile(FIXTURE).read("Metadata/model_settings.config").decode()
+    names = re.findall(r'<object id="\d+"[^>]*>\s*<metadata key="name" value="([^"]+)"', settings)
+    assert names == ["holebox.stl", "blind.stl", "holebox.stl (Hole Fixer)", "blind.stl"]
+    assert settings.count('value="blind.stl"') > orig_settings.count('value="blind.stl"')
     assert "source_file" not in settings.split("(Hole Fixer)")[1].split("</object>")[0]
+    assert settings.count("<model_instance>") == 4
+    # Plattenspezifische Einstellungen übernommen (hier: locked)
+    assert 'key="locked"' in plates[1]
     model = z.read("3D/3dmodel.model").decode()
     items = re.findall(r"<item [^>]*/>", model)
-    assert len(items) == 3
-    tr = [float(x) for x in re.search(r'transform="([^"]+)"', items[-1]).group(1).split()]
-    assert tr[9:12] == pytest.approx([80 + 240, 101, 0])     # Bett 200 mm, Raster 1,2
+    assert len(items) == 4
+    pos = lambda it: [float(x) for x in re.search(r'transform="([^"]+)"', it).group(1).split()][9:12]
+    assert pos(items[2]) == pytest.approx([p + d for p, d in zip(pos(items[0]), [240, 0, 0])])
+    assert pos(items[3]) == pytest.approx([p + d for p, d in zip(pos(items[1]), [240, 0, 0])])
     new_files = [n for n in z.namelist() if n.startswith("3D/Objects/holefix_")]
-    assert len(new_files) == 1
+    assert len(new_files) == 2
     v, f = read_part(dst, new_files[0])
-    assert len(v) == len(pr.vertices)
-    assert meshutil.is_closed(f)
+    assert len(v) == len(pr.vertices) and meshutil.is_closed(f)
+    v2, _ = read_part(dst, new_files[1])
+    v_orig, _ = read_part(FIXTURE, "3D/Objects/blind.stl_2.model")
+    assert np.allclose(v2, v_orig)                          # Nachbarobjekt unverändert kopiert
     assert "Metadata/plate_2.png" in z.namelist()
-    # Original unverändert enthalten
     orig = zipfile.ZipFile(FIXTURE)
     assert z.read("3D/Objects/holebox.stl_1.model") == orig.read("3D/Objects/holebox.stl_1.model")
 
 
 def test_rejects_object_count_mismatch(tmp_path):
     with pytest.raises(p3.ProjectEditError):
-        p3.add_plate_with_objects(str(FIXTURE), str(tmp_path / "x.3mf"), 3, [p3.NewObject(0, 1, {})])
+        p3.add_plates_with_objects(str(FIXTURE), str(tmp_path / "x.3mf"), 3, [p3.NewObject(0, 1, {})])
 
 
 def test_column_change_moves_existing_plates(tmp_path):
@@ -91,7 +104,7 @@ def test_column_change_moves_existing_plates(tmp_path):
         for n, b in data.items():
             o.writestr(n, b)
     dst, info, _ = build(tmp_path, src)
-    assert info.plate_number == 5 and info.moved_existing
+    assert info.plate_numbers == [5] and info.source_plates == [1] and info.moved_existing
     model = zipfile.ZipFile(dst).read("3D/3dmodel.model").decode()
     items = re.findall(r"<item [^>]*/>", model)
     tr4 = [float(x) for x in re.search(r'transform="([^"]+)"', items[1]).group(1).split()]
@@ -121,4 +134,4 @@ def test_orca_cli_assigns_new_plate(tmp_path):
     assert len(plates) == 2
     names = dict(re.findall(r'<object id="(\d+)"[^>]*>\s*<metadata key="name" value="([^"]+)"', s))
     on2 = re.findall(r'key="object_id" value="(\d+)"', plates[1])
-    assert [names[i] for i in on2] == ["holebox.stl (Hole Fixer)"]
+    assert sorted(names[i] for i in on2) == ["blind.stl", "holebox.stl (Hole Fixer)"]

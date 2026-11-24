@@ -30,7 +30,9 @@ MAX_FIT_RESIDUAL = 0.03       # relativer RMS-Fehler des Kreisfits
 
 STATUS_CANDIDATE = "candidate"   # kritisch, Form wird geprüft
 STATUS_UNCERTAIN = "uncertain"   # kritisch, aber Erkennung unsicher
-STATUS_FILTERED = "filtered"     # kritisch, aber durch Durchmesserfilter ausgeschlossen
+STATUS_FILTERED = "filtered"     # kritisch, aber ausgeschlossen (Durchmesserfilter, oben offen)
+REASON_OPEN_TOP = "oben offen – kein Dach nötig"
+MAX_NONHOLE_RESIDUAL = 3 * 0.03  # darüber ist die Fläche kein Loch (z. B. große Innenrundung)
 
 
 @dataclass
@@ -255,6 +257,8 @@ def detect_holes(v: np.ndarray, f: np.ndarray, settings: Settings) -> list[Hole]
                     if cone is not None:
                         setattr(hole, f"cone_{end}", cone)
                         setattr(hole, f"cone_open_{end}", _cone_open(v, f, hole, end, cone))
+        if hole.status == STATUS_CANDIDATE and _open_top(v, f, hole):
+            hole.status, hole.reason = STATUS_FILTERED, REASON_OPEN_TOP
         if hole.status == STATUS_CANDIDATE:
             d = hole.diameter
             if settings.min_diameter_enabled and d < settings.min_diameter_mm - 1e-9:
@@ -380,6 +384,44 @@ def _hull2d(points: np.ndarray) -> np.ndarray:
     return np.array(lower[:-1] + upper[:-1])
 
 
+def _end_zones(tri: np.ndarray, axis: np.ndarray, up: np.ndarray, side: np.ndarray,
+               n_bins: int = 72) -> tuple[float, float]:
+    """Innerste Lage der beiden Endkurven der Lochwand über alle Winkel.
+
+    Die Wand wird abgerollt (Winkel, Achslage). Für jede Winkellinie wird ermittelt, wie weit die
+    Dreiecke sie entlang der Achse abdecken (Schnitt Dreieck / Linie), nicht nur wo Ecken liegen:
+    Lange Dreiecke haben ihre Ecken an beiden Enden oft bei verschiedenen Winkeln.
+    tri: (K,3,3) Dreiecke relativ zur Lochmitte. Rückgabe (end_lo, end_hi) in Achskoordinaten."""
+    t = tri @ axis                                              # (K,3)
+    a = np.degrees(np.arctan2(tri @ side, tri @ up))            # (K,3) in (-180, 180]
+    # Dreiecke über die ±180°-Naht zusammenhängend machen
+    a = np.where(a - a[:, :1] > 180, a - 360, np.where(a - a[:, :1] < -180, a + 360, a))
+    centers = (np.arange(n_bins) + 0.5) * 360.0 / n_bins - 180.0
+    lo = np.full(n_bins, np.inf)
+    hi = np.full(n_bins, -np.inf)
+    for k in range(len(tri)):
+        ak, tk = a[k], t[k]
+        amin, amax = ak.min(), ak.max()
+        for shift in (-360.0, 0.0, 360.0):
+            sel = np.nonzero((centers + shift >= amin) & (centers + shift <= amax))[0]
+            for b in sel:
+                x = centers[b] + shift
+                ts = []
+                for i, j in ((0, 1), (1, 2), (2, 0)):
+                    a0, a1 = ak[i], ak[j]
+                    if (a0 - x) * (a1 - x) <= 0 and a0 != a1:
+                        ts.append(tk[i] + (x - a0) / (a1 - a0) * (tk[j] - tk[i]))
+                    elif a0 == a1 == x:
+                        ts += [tk[i], tk[j]]
+                if ts:
+                    lo[b] = min(lo[b], min(ts))
+                    hi[b] = max(hi[b], max(ts))
+    ok = np.isfinite(lo)
+    if not ok.any():
+        return float(t.min()), float(t.max())
+    return float(lo[ok].max()), float(hi[ok].min())
+
+
 def _dedupe(holes: list[Hole]) -> list[Hole]:
     """Löcher mit überlappenden Facetten nur einmal behalten (das größere / sicherere)."""
     rank = {STATUS_CANDIDATE: 0, STATUS_UNCERTAIN: 1}
@@ -455,12 +497,8 @@ def _analyse_region(v, f, n, area, idx, axis, threshold_deg) -> Hole | None:
 
     # Austrittszonen: bei schräg austretenden Löchern ist die Endkurve keine Ebene
     # senkrecht zur Achse. end_lo/end_hi = innerste Lage der Endkurve über alle Winkel.
-    bins = np.floor(np.mod(ang_v, 2 * math.pi) / (2 * math.pi) * 72).astype(int)
-    end_lo, end_hi = t_lo, t_hi
-    for b in np.unique(bins):
-        tb = t[bins == b]
-        end_lo = max(end_lo, float(tb.min()))
-        end_hi = min(end_hi, float(tb.max()))
+    end_lo, end_hi = _end_zones(v[f[idx]] - center, axis, up, side)
+    end_lo, end_hi = max(end_lo, t_lo), min(end_hi, t_hi)
     if end_hi < end_lo:
         end_lo = end_hi = 0.5 * (t_lo + t_hi)
 
@@ -471,6 +509,8 @@ def _analyse_region(v, f, n, area, idx, axis, threshold_deg) -> Hole | None:
         end_lo=end_lo, end_hi=end_hi, up=up, side=side, overhang_deg=overhang,
         segments=segments, arc_deg=arc, fit_residual=residual, face_ids=idx,
     )
+    if residual > MAX_NONHOLE_RESIDUAL:
+        return None  # deutlich nicht kreisförmig: kein Loch
     if concave < 0.9:
         hole.status, hole.reason = STATUS_UNCERTAIN, "unsichere Erkennung (Fläche teils konvex)"
     elif residual > MAX_FIT_RESIDUAL:
@@ -480,6 +520,16 @@ def _analyse_region(v, f, n, area, idx, axis, threshold_deg) -> Hole | None:
     elif hole.depth < 1e-3:
         return None
     return hole
+
+
+def _open_top(v, f, hole: Hole) -> bool:
+    """Liegt über dem Lochscheitel überwiegend kein Material, hat das Loch keine Decke
+    (z. B. Lagerschale, U-Nut, Bohrung durch eine abgeschrägte Kante)."""
+    a, b = hole.t_lo, hole.t_hi
+    ts = np.linspace(a + 0.1 * (b - a), b - 0.1 * (b - a), 9)
+    lift = max(0.3, 0.05 * hole.radius)
+    pts = np.array([hole.point(t) + (hole.radius + lift) * hole.up for t in ts])
+    return int(meshutil.points_inside(v, f, pts).sum()) < len(pts) / 2
 
 
 def _open_ends(v, f, hole: Hole) -> tuple[bool, bool]:

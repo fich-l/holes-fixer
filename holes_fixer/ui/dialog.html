@@ -187,7 +187,7 @@ function render() {
     } else if (r.fixable) {
       verdict = `<span class="ok">${esc(r.shape_label)}</span>`;
     } else if (r.status === "filtered") {
-      verdict = `<span class="muted">gefiltert – ${esc(r.detail)}</span>`;
+      verdict = `<span class="muted">${esc(r.detail)}</span>`;
     } else {
       verdict = `<span class="bad">nicht anpassbar</span> – ${esc(r.detail || r.reason)}`;
       if (r.options) verdict += `<span class="why">${r.options.map(o => esc(o.label) + ": " + esc(o.why)).join(" · ")}</span>`;

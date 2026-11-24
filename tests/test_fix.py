@@ -1,3 +1,4 @@
+import manifold3d as mf
 import numpy as np
 import pytest
 
@@ -124,12 +125,29 @@ def test_hole_too_close_to_top_not_fixable():
     m = b.box_with_hole(center=(20, 15, 27.5))
     an, res = analyse_apply(m)
     d = res.decisions[0]
-    # Loch ragt oben schon aus dem Block: Teardrop/gekappt brechen durch, das flache Dach
-    # läge bündig mit der Oberseite (Restwand 0)
-    assert not d.fixable
-    assert [a.reason for a in d.attempts] == ["Durchbruch nach außen", "Durchbruch nach außen",
-                                              "Wandstärke zur Außenfläche"]
+    # Loch ragt oben schon aus dem Block: keine Decke, nichts zu tun
+    assert not d.fixable and d.detail == "oben offen – kein Dach nötig"
     assert not res.changed
+
+
+def test_roof_checked_over_full_length_under_sloped_top():
+    """Oberseite fällt zu einem Lochende hin ab: der Teardrop bräche dort durch.
+
+    Früher schrumpfte der Prüfbereich durch falsch berechnete Austrittszonen auf die Lochmitte,
+    und der Durchbruch am Ende blieb unbemerkt."""
+    block = b.box((30.0, 30.0, 30.0))
+    # Keil, der die Oberseite zu y = 0 hin auf z = 20 absenkt
+    wedge = mf.Manifold.extrude(mf.CrossSection([[(0, 17.5), (12, 30), (0, 30)]]), 40).transform(
+        np.array([[0, 0, 1, -5.0], [1, 0, 0, 0], [0, 1, 0, 0]]))
+    m = (block - wedge) - b.cylinder(np.array([15, 15, 15.0]), np.array([0, 1.0, 0]), 3.0, 40)
+    an = pipeline.analyse_object(make_obj(m), Settings())
+    assert len(an.holes) == 1 and an.holes[0].status == "candidate"
+    h = an.holes[0]
+    assert h.end_hi == pytest.approx(h.t_hi, abs=0.05)       # gerades Ende: keine Austrittszone
+    assert h.end_lo - h.t_lo < 1.0                           # schräges Ende: nur kurze Austrittszone
+    opts = an.options[h.index]
+    # Teardrop-Spitze (z = 19,2) liegt bei y < 2 über der Oberseite: muss als Durchbruch erkannt werden
+    assert not opts["teardrop"][0] and roof.short_reason(opts["teardrop"][1]) == "bricht durch"
 
 
 def test_two_stacked_holes_wall_check():
@@ -259,3 +277,19 @@ def test_apply_with_chosen_shape_per_hole():
     assert shapes == {lo.index: "flat", hi.index: "capped"}
     assert all(len(d.attempts) == 1 for d in res.decisions)
     check_result(m, res)
+
+
+def test_open_cradle_is_not_a_hole_to_fix():
+    """Lagerschale / U-Nut (oben offen): wird erkannt, aber als „oben offen“ ausgeklammert."""
+    m = b.box((30.0, 30.0, 20.0)) - b.cylinder(np.array([15, 15, 18.0]), np.array([0, 1.0, 0]), 5.0, 40)
+    an = pipeline.analyse_object(make_obj(m), Settings())
+    assert [(h.status, h.reason) for h in an.holes] in ([], [("filtered", "oben offen – kein Dach nötig")])
+
+
+def test_large_inner_fillet_is_not_a_hole():
+    """Große, nicht kreisförmige konkave Innenfläche (U-Form) darf kein Loch ergeben."""
+    u = b.box((40.0, 60.0, 30.0)) - b.box((40.0, 30.0, 25.0), origin=(0, 15, 5)).translate((0, 0, 0))
+    inner = mf.Manifold.cylinder(40, 12, 12, 64, False).transform(np.array([[0, 0, 1, 0.0], [1, 0, 0, 30], [0, 1, 0, 30]]))
+    m = (u + b.box((40.0, 30.0, 6.0), origin=(0, 15, 0))) - inner.scale((1, 1.4, 0.8)).translate((0, -12, 4))
+    an = pipeline.analyse_object(make_obj(m), Settings())
+    assert all(h.fit_residual <= 0.09 for h in an.holes)

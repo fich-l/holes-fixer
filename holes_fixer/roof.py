@@ -280,6 +280,8 @@ def plan_holes(solid: mf.Manifold, holes: list[detect.Hole], settings: Settings,
     # Volumen der vorhandenen Löcher für Grund-Angaben ("in Loch #k")
     hole_bodies = []
     for h in holes:
+        if h.status == detect.STATUS_UNCERTAIN:
+            continue  # unsichere Erkennungen sind keine verlässlichen Hindernisse
         disk = mf.CrossSection([h.section]) if h.section is not None else _disk(h.radius)
         hole_bodies.append((f"Loch #{h.index}", _prism(disk, h, h.t_lo, h.t_hi)))
     roof_bodies: list[tuple[str, mf.Manifold]] = []

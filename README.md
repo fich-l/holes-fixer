@@ -131,7 +131,11 @@ Orcas Datenordner und braucht keine Dateiberechtigung.
 - Nur runde Löcher. Sechskant und Langloch werden nicht erkannt. Löcher mit weniger als 8
   Segmenten werden nicht zuverlässig erkannt.
 - Teilweise angeschnittene Löcher (Lochwand < 360°) und unsaubere Kreisfits meldet das Plugin
-  als „unsichere Erkennung“ und ändert sie nicht.
+  als „unsichere Erkennung“ und ändert sie nicht. Deutlich nicht kreisförmige konkave Flächen
+  (z. B. große Innenrundungen) gelten nicht als Loch.
+- Löcher ohne Decke (Lagerschale, U-Nut, Bohrung durch eine abgeschrägte Kante) erscheinen grau
+  als „oben offen – kein Dach nötig“.
+- Eine gestufte Bohrung (z. B. Ansenkung Ø24 + Ø20) erscheint als zwei Löcher, je Durchmesser eins.
 - Negativvolumen werden nicht berücksichtigt. Löcher, die erst durch ein Negativvolumen entstehen,
   findet das Plugin nicht.
 - Bei mehreren Instanzen wird nur Instanz 1 ausgewertet; die korrigierte Geometrie gilt für alle Instanzen auf der Kopie-Platte.

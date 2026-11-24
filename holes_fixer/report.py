@@ -15,8 +15,12 @@ def axis_text(h) -> str:
     return f"{h.tilt_deg:.0f}° geneigt, {h.azimuth_deg:.0f}° zu X"
 
 
+def _de(x: float, digits: int = 1) -> str:
+    return f"{x:.{digits}f}".replace(".", ",")
+
+
 def type_text(h) -> str:
-    base = f"Durchgang, {h.depth:.1f} mm" if h.through else f"Sackloch, {h.depth:.1f} mm tief"
+    base = f"Durchgang {_de(h.depth)} mm" if h.through else f"Sackloch {_de(h.depth)} mm tief"
     if getattr(h, "cone_lo", None) is not None or getattr(h, "cone_hi", None) is not None:
         base += ", mit Senkung"
     return base

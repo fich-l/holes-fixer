@@ -128,7 +128,7 @@ fragt Orca einmal nach dem genauen `open`-Aufruf.
   die Mindestwand, kann das Loch als „Wandstärke“ abgelehnt werden.
 - Das 3MF-Projektformat ist Orca-intern. Nach Orca-Updates kann Weg B scheitern; dann greift
   automatisch Fallback A.
-- Die Bilder der neuen Platte sind anfangs Kopien von Platte 1. Orca erneuert sie beim Speichern.
+- Die Vorschaubilder einer Kopie-Platte sind anfangs die der Quellplatte. Orca erneuert sie beim Speichern.
 
 ## Entwicklung
 

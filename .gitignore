@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+# große Binärdateien der Referenz-Plugins
+reference_plugins/bumpmesh/*.whl
+reference_plugins/bumpmesh/whl_extracted/rt/rt/t/

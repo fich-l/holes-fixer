@@ -108,7 +108,7 @@ def analyse_object(obj: ObjectInput, settings: Settings) -> ObjectAnalysis:
     return an
 
 
-SIMPLIFY_MM = 0.005
+SIMPLIFY_MM = 0.0   # 0 = aus; sonst Splitter-Bereinigung (verändert auch Originalflächen minimal)
 
 
 def apply_object(an: ObjectAnalysis, settings: Settings, selected: set[int]) -> ObjectResult:
@@ -139,7 +139,8 @@ def apply_object(an: ObjectAnalysis, settings: Settings, selected: set[int]) -> 
         if after.status() != mf.Error.NoError:
             raise RuntimeError(f"Boolean fehlgeschlagen ({after.status()})")
         # Splitterdreiecke an den Schnittkanten entfernen (Fläche bewegt sich < SIMPLIFY_MM)
-        after = after.simplify(SIMPLIFY_MM)
+        if SIMPLIFY_MM:
+            after = after.simplify(SIMPLIFY_MM)
         v, f = meshutil.from_manifold(after)
         parts.append(PartResult(part, v, f, True))
     return ObjectResult(an, decisions, parts)

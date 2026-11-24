@@ -141,6 +141,7 @@ def _prism(cs: mf.CrossSection, hole: detect.Hole, t0: float, t1: float) -> mf.M
 
 
 FLARE_STEP_MM = 0.2          # Scheibenabstand in der Senkung
+FLARE_CLEARANCE_MM = 0.05    # Dach in der Senkung sitzt auf einem um so viel größeren Kreis
 FLARE_EDGE_MM = 0.15         # Prüfabstand zum Übergang Zylinder/Senkung
 FLARE_OVERSHOOT_MM = 0.3     # Überstand des Schnitts über das offene Senkungsende
 
@@ -216,42 +217,62 @@ def flare_sections(solid: mf.Manifold, hole: detect.Hole, end: str, length: floa
     return out
 
 
-def _flare_chain(base: np.ndarray, roofs: list, d_end: float) -> list[tuple[float, np.ndarray]]:
-    """Dachprofile entlang der Senkung: echte Scheiben, solange die Senkung geschlossen ist.
 
-    Ab der Stelle, an der sie seitlich ins Freie austritt, enthält die Scheibenkontur fremde
-    Bereiche (Spalt, Außenluft) und das Dach würde verbogen. Dort wird das Profil aus den
-    letzten beiden sauberen Scheiben linear weitergeführt: gleiche Aufweitung, gleicher Versatz."""
-    chain = [(0.0, base)]
-    good = []
-    for d, pts, _full, opened, rp in roofs:
+
+def _fit_circle(pts: np.ndarray) -> tuple[float, float, float, float]:
+    x, y = pts[:, 0], pts[:, 1]
+    A = np.column_stack([x, y, np.ones_like(x)])
+    (dd, ee, ff), *_ = np.linalg.lstsq(A, -(x * x + y * y), rcond=None)
+    cx, cy = -dd / 2, -ee / 2
+    rr = math.sqrt(max(cx * cx + cy * cy - ff, 1e-12))
+    return cx, cy, rr, float(np.max(np.abs(np.hypot(x - cx, y - cy) - rr)))
+
+
+def _flare_cut(hole: detect.Hole, end: str, cone: tuple[float, float], open_end: bool,
+               shape: str, theta: float, cap_height: float, roofs: list) -> mf.Manifold:
+    """Schnittkörper durch die Senkung: Hülle zweier ähnlicher Dachkappen (Anfang, Ende).
+
+    Pro Scheibe wird ein Kreis an die echte (auch schiefe) Senkung angepasst und linear über die
+    Tiefe gemittelt. Das Dach sitzt auf einem um FLARE_CLEARANCE_MM größeren Kreis: Die Flanken
+    liegen so überall knapp im Material und schneiden die Senkung nicht schleifend (schleifende
+    Schnitte erzeugen Splitter und Streifen). Übrig bleibt ein Absatz von etwa einer Zehntel
+    Linienbreite. Alle Flächen des Körpers sind eben.
+    """
+    d_end = cone[0] + (FLARE_OVERSHOOT_MM if open_end else 0.0)
+    ds, cs = [], []
+    for d, _pts, full, opened, _rp in roofs:
         if opened:
             break
-        good.append((d, pts, rp))
-        chain.append((d, rp))
-    if not good:
-        return chain
-    if len(good) >= 2:
-        (d_a, pa, _), (d_b, pb, rb) = good[-2], good[-1]
-        cx = lambda q: 0.5 * (q[:, 0].min() + q[:, 0].max())
-        drift = (cx(pb) - cx(pa)) / (d_b - d_a)
-        grow = (pb[:, 1].max() - pa[:, 1].max()) / (d_b - d_a)
+        polys = [np.asarray(pp) for pp in full.to_polygons() if len(pp)]
+        if not polys:
+            continue
+        P = np.vstack(polys)
+        P = P[P[:, 1] >= 0.0]
+        if len(P) < 6:
+            continue
+        cx, cy, rr, dev = _fit_circle(P)
+        ds.append(d)
+        cs.append((cx, cy, rr, dev))
+    k = (cone[1] - hole.radius) / cone[0]
+    if len(ds) >= 2:
+        A = np.column_stack([np.ones(len(ds)), ds])
+        C = np.array(cs)
+        coef, *_ = np.linalg.lstsq(A, C[:, :3], rcond=None)
+        dev = float(C[:, 3].max())
+        at = lambda d: np.array([1.0, d]) @ coef
     else:
-        (d_b, pb, rb) = good[-1]
-        cx = lambda q: 0.5 * (q[:, 0].min() + q[:, 0].max())
-        drift, grow = 0.0, 0.0
-    if d_end <= d_b + 1e-6:
-        return chain
-    rho_b = float(pb[:, 1].max())
-    c_b = cx(pb)
-    for d in np.linspace(d_b, d_end, max(2, int(math.ceil((d_end - d_b) / FLARE_STEP_MM)) + 1))[1:]:
-        dd = d - d_b
-        sc = (rho_b + grow * dd) / rho_b if rho_b > 1e-9 else 1.0
-        q = rb.copy()
-        q[:, 0] = (q[:, 0] - c_b) * sc + c_b + drift * dd
-        q[:, 1] = q[:, 1] * sc
-        chain.append((float(d), q))
-    return chain
+        dev = 0.0
+        at = lambda d: np.array([0.0, 0.0, hole.radius + k * d])
+    clear = max(FLARE_CLEARANCE_MM, 1.5 * dev)
+    pts = []
+    for d in (0.0, d_end):
+        cx, cy, rr = at(d)
+        circ = _circle(rr + clear, 128) + np.array([cx, cy])
+        cap = roof_cap(circ, shape, theta, cap_height)
+        if cap is None:
+            return mf.Manifold()
+        pts.append(_to_world(cap, hole, _flare_t(hole, end, d)))
+    return mf.Manifold.hull_points(np.vstack(pts))
 
 
 def _disk(r: float) -> mf.CrossSection:
@@ -414,16 +435,7 @@ def plan_holes(solid: mf.Manifold, holes: list[detect.Hole], settings: Settings,
             t1 = hi + END_MARGIN_MM if hole.cone_hi is None and _vol(ext_hi ^ current) < _tol(0) else hi
             cut = _prism(cut_cs, hole, t0, t1)
             for e, c, op, roofs in flares:
-                chain = _flare_chain(poly, roofs, c[0] + (FLARE_OVERSHOOT_MM if op else 0.0))
-                world = [_to_world(pp, hole, _flare_t(hole, e, dd)) for dd, pp in chain]
-                segs = [mf.Manifold.hull_points(np.vstack([w0, w1])) for w0, w1 in zip(world[:-1], world[1:])]
-                # Gerade Senkung (Kegel, auch schief): eine einzige Hülle statt Scheibennähte.
-                # Nur wenn sie praktisch nicht über die Scheibenvereinigung hinausgeht.
-                union = mf.Manifold.batch_boolean(segs, mf.OpType.Add)
-                whole = mf.Manifold.hull_points(np.vstack(world))
-                if _vol(whole) <= _vol(union) * 1.005 + _tol(0):
-                    segs = [whole]
-                cut = mf.Manifold.batch_boolean([cut] + segs, mf.OpType.Add)
+                cut = cut + _flare_cut(hole, e, c, op, shape, theta, settings.cap_height_mm, roofs)
             current = current - cut
             decision.fixable = True
             decision.shape = shape

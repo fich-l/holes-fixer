@@ -90,15 +90,15 @@ fragt Orca einmal nach dem genauen `open`-Aufruf.
     - bei Durchgangslöchern 1 mm über die Austrittsflächen hinaus,
     - bei Sacklöchern genau bis zum Boden.
   - Abgezogen wird mit `manifold3d`; das Ergebnis ist garantiert manifold.
-  - In einer Senkung läuft das Dach mit: Das Plugin schneidet den echten Hohlraum in 0,2-mm-Scheiben
-    und legt auf jede Kontur ein Dach mit den gewählten Flanken. Das passt auch bei schiefen oder
-    versetzten Senkungen. Wo die Senkung seitlich ins Freie austritt, wird nicht mehr geprüft
-    (Austrittszone); dort führt das Plugin das Dachprofil aus den letzten sauberen Scheiben
-    gerade weiter, statt es an die offene Kontur anzupassen.
-  - Das Dach sitzt auf der echten Facettenkontur des Lochs (kein idealer Kreis). Der Schnitt
-    berührt die Lochwand nur an den beiden Kanten, an denen das Dach beginnt.
-  - Am Ende entfernt das Plugin Splitterdreiecke an den Schnittkanten (`simplify`, Fläche
-    bewegt sich dabei um weniger als 5 µm).
+  - In einer Senkung läuft das Dach mit. Das Plugin passt pro 0,2-mm-Scheibe einen Kreis an die
+    echte (auch schiefe oder versetzte) Senkung an und mittelt ihn linear über die Tiefe. Der
+    Schnitt ist die Hülle der Dachprofile am Anfang und am Ende der Senkung: nur ebene Flächen.
+    Das Dach sitzt dabei auf einem um 0,05 mm größeren Kreis, damit die Flanken die Senkung
+    nicht schleifend anschneiden (das gäbe Splitter und Streifen). Wo die Senkung seitlich ins
+    Freie austritt, wird nicht mehr geprüft (Austrittszone).
+  - Im Zylinder sitzt das Dach auf der echten Facettenkontur des Lochs (kein idealer Kreis).
+    Geschnitten wird nur die Dachkappe; sie berührt die Lochwand nur an den beiden Kanten,
+    an denen das Dach beginnt.
 - **Platzprüfung:**
   1. Der Dachbereich (Profil minus Lochkreis) muss vollständig im aktuellen Körper liegen,
      sonst gilt das Loch als „Durchbruch“ (nach außen, in Loch #k oder in das neue Dach eines

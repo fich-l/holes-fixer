@@ -36,7 +36,7 @@ def inside_cut_regions(points, decisions, tol=1e-3):
         h = d.hole
         rel = points - h.center
         x, y, t = rel @ h.side, rel @ h.up, rel @ h.axis
-        poly = roof.roof_profile(d.shape, h.radius, Settings().max_overhang_deg, Settings().cap_height_mm)
+        poly = roof.hole_profile(h, d.shape, Settings().max_overhang_deg, Settings().cap_height_mm)
         ok = np.ones(len(points), bool)
         for i in range(len(poly)):
             p, q = poly[i], poly[(i + 1) % len(poly)]
@@ -53,7 +53,7 @@ def inside_cut_regions(points, decisions, tol=1e-3):
             dd = (h.t_lo - t) if end == "lo" else (t - h.t_hi)
             rho = h.radius + k * np.clip(dd, 0, None)
             inside = (dd >= -tol) & (dd <= cone[0] + roof.END_MARGIN_MM + tol)
-            inside &= np.hypot(x, y) <= rho * np.sqrt(2) + 0.1
+            inside &= np.hypot(x, y) <= (rho + roof.FLARE_CLEARANCE_MM) * np.sqrt(2) + 0.1
             out |= inside
     return out
 
@@ -219,7 +219,7 @@ def test_countersunk_hole_gets_teardrop():
         zs = np.arange(15, 22, 0.01)
         pts = np.column_stack([np.full_like(zs, x_probe), np.full_like(zs, 15.0), zs])
         top = zs[~meshutil.points_inside(v, f, pts)].max()
-        assert top == pytest.approx(15 + rho * np.sqrt(2), abs=0.08)
+        assert top == pytest.approx(15 + (rho + roof.FLARE_CLEARANCE_MM) * np.sqrt(2), abs=0.08)
 
 
 def test_side_breaking_countersink_has_straight_flanks():
@@ -230,7 +230,7 @@ def test_side_breaking_countersink_has_straight_flanks():
     v, f = check_result(m, res)
     # Senkung: x = 0 (ρ = 4.5) bis x = 2.25 (ρ = 2.25); bei x = 0.5 ist ρ = 4.0 -> seitlich offen (y = 0)
     x0, rho = 0.5, 4.0
-    apex = 15 + rho * np.sqrt(2)
+    apex = 15 + (rho + roof.FLARE_CLEARANCE_MM) * np.sqrt(2)
     for dy in (0.0, 1.0, 2.0):   # zur geschlossenen Seite (+y): gerade 45°-Flanke
         zs = np.arange(15, 23, 0.01)
         pts = np.column_stack([np.full_like(zs, x0), np.full_like(zs, 4.0 + dy), zs])

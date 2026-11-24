@@ -278,8 +278,8 @@ def _find_cone(v, f, n, adj, hole: Hole, end: str) -> tuple[float, float] | None
     Gesucht werden zusammenhängende Facetten, die an den Lochrand anschließen, zur Achse
     und zur Öffnung hin zeigen und deren Steigung dρ/dd zwischen 15° und 75° liegt. Die
     Senkung muss kein exakter Kegel sein (bei schräger Austrittsfläche ist sie es oft nicht).
-    Maßgeblich für das Dach ist die Mantellinie oben (Richtung `up`): Rückgabe ist deren
-    Länge entlang der Achse und der Radius am Ende, oder None."""
+    Maßgeblich für das Dach ist die Mantellinie oben (Richtung `up`): Rückgabe ist
+    (Länge entlang der Achse, Radius am Ende) oder None."""
     sign = -1.0 if end == "lo" else 1.0
     t_end = hole.t_lo if end == "lo" else hole.t_hi
     r = hole.radius

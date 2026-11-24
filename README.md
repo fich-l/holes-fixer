@@ -93,7 +93,12 @@ fragt Orca einmal nach dem genauen `open`-Aufruf.
   - In einer Senkung läuft das Dach mit: Das Plugin schneidet den echten Hohlraum in 0,2-mm-Scheiben
     und legt auf jede Kontur ein Dach mit den gewählten Flanken. Das passt auch bei schiefen oder
     versetzten Senkungen. Wo die Senkung seitlich ins Freie austritt, wird nicht mehr geprüft
-    (Austrittszone).
+    (Austrittszone); dort führt das Plugin das Dachprofil aus den letzten sauberen Scheiben
+    gerade weiter, statt es an die offene Kontur anzupassen.
+  - Das Dach sitzt auf der echten Facettenkontur des Lochs (kein idealer Kreis). Der Schnitt
+    berührt die Lochwand nur an den beiden Kanten, an denen das Dach beginnt.
+  - Am Ende entfernt das Plugin Splitterdreiecke an den Schnittkanten (`simplify`, Fläche
+    bewegt sich dabei um weniger als 5 µm).
 - **Platzprüfung:**
   1. Der Dachbereich (Profil minus Lochkreis) muss vollständig im aktuellen Körper liegen,
      sonst gilt das Loch als „Durchbruch“ (nach außen, in Loch #k oder in das neue Dach eines

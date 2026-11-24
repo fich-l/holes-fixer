@@ -108,6 +108,9 @@ def analyse_object(obj: ObjectInput, settings: Settings) -> ObjectAnalysis:
     return an
 
 
+SIMPLIFY_MM = 0.005
+
+
 def apply_object(an: ObjectAnalysis, settings: Settings, selected: set[int]) -> ObjectResult:
     """Ausgewählte Löcher anpassen (Platz wird gegen den Zwischenstand neu geprüft)."""
     if an.solid is None:
@@ -135,6 +138,8 @@ def apply_object(an: ObjectAnalysis, settings: Settings, selected: set[int]) -> 
             continue
         if after.status() != mf.Error.NoError:
             raise RuntimeError(f"Boolean fehlgeschlagen ({after.status()})")
+        # Splitterdreiecke an den Schnittkanten entfernen (Fläche bewegt sich < SIMPLIFY_MM)
+        after = after.simplify(SIMPLIFY_MM)
         v, f = meshutil.from_manifold(after)
         parts.append(PartResult(part, v, f, True))
     return ObjectResult(an, decisions, parts)

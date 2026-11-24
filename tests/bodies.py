@@ -70,3 +70,13 @@ def plate_with_countersunk_hole(thickness=4.0, radius=2.25, head_radius=4.5, seg
     cone = mf.Manifold.cylinder(sink_h + 1.0, head_radius + 1.0, radius, segments, False)
     cone = cone.transform(np.hstack([_rot_to(np.array([1.0, 0, 0])), np.array([[-1.0], [15], [15]])]))
     return plate - hole - cone
+
+
+def plate_with_side_breaking_countersink():
+    """Senkkopfloch nahe der Seitenkante: die Senkung bricht ab etwa halber Tiefe seitlich
+    (in -y) aus der Platte aus, wie beim Fahrrad-Wandhalter."""
+    plate = box((4.0, 30.0, 30.0))
+    hole = cylinder(np.array([2.0, 4.0, 15]), np.array([1.0, 0, 0]), 2.25, 6.0, 48)
+    cone = mf.Manifold.cylinder(3.25, 5.5, 2.25, 48, False)
+    cone = cone.transform(np.hstack([_rot_to(np.array([1.0, 0, 0])), np.array([[-1.0], [4.0], [15]])]))
+    return plate - hole - cone

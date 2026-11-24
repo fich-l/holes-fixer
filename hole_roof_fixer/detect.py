@@ -59,6 +59,8 @@ class Hole:
     cone_hi: tuple[float, float] | None = None
     cone_open_lo: bool = True
     cone_open_hi: bool = True
+    # Echter Lochquerschnitt (konvexe Hülle der Wandvertices in side/up-Koordinaten)
+    section: np.ndarray | None = None
 
     @property
     def diameter(self) -> float:
@@ -355,6 +357,29 @@ def _cone_open(v, f, hole: Hole, end: str, cone: tuple[float, float]) -> bool:
     return int(meshutil.points_inside(v, f, pts).sum()) <= 2
 
 
+def _hull2d(points: np.ndarray) -> np.ndarray:
+    """Konvexe Hülle (gegen den Uhrzeigersinn), Punkte näher als 1 µm zusammengefasst."""
+    pts = np.unique(np.round(points, 6), axis=0)
+    pts = pts[np.lexsort((pts[:, 1], pts[:, 0]))]
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower: list = []
+    for q in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], q) <= 1e-12:
+            lower.pop()
+        lower.append(q)
+    upper: list = []
+    for q in pts[::-1]:
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], q) <= 1e-12:
+            upper.pop()
+        upper.append(q)
+    return np.array(lower[:-1] + upper[:-1])
+
+
 def _dedupe(holes: list[Hole]) -> list[Hole]:
     """Löcher mit überlappenden Facetten nur einmal behalten (das größere / sicherere)."""
     rank = {STATUS_CANDIDATE: 0, STATUS_UNCERTAIN: 1}
@@ -439,7 +464,9 @@ def _analyse_region(v, f, n, area, idx, axis, threshold_deg) -> Hole | None:
     if end_hi < end_lo:
         end_lo = end_hi = 0.5 * (t_lo + t_hi)
 
+    sec = _hull2d(np.column_stack([(p - center) @ side, (p - center) @ up]))
     hole = Hole(
+        section=sec if len(sec) >= 3 else None,
         axis=axis, center=center, radius=float(r), t_lo=t_lo, t_hi=t_hi,
         end_lo=end_lo, end_hi=end_hi, up=up, side=side, overhang_deg=overhang,
         segments=segments, arc_deg=arc, fit_residual=residual, face_ids=idx,

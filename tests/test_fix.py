@@ -132,7 +132,11 @@ def test_hole_too_close_to_top_not_fixable():
     m = b.box_with_hole(center=(20, 15, 27.5))
     an, res = analyse_apply(m)
     d = res.decisions[0]
-    assert not d.fixable and d.reason == roof.REASON_BREAKTHROUGH
+    # Loch ragt oben schon aus dem Block: Teardrop/gekappt brechen durch, das flache Dach
+    # läge bündig mit der Oberseite (Restwand 0)
+    assert not d.fixable
+    assert [a.reason for a in d.attempts] == ["Durchbruch nach außen", "Durchbruch nach außen",
+                                              "Wandstärke zur Außenfläche"]
     assert not res.changed
 
 
@@ -216,3 +220,19 @@ def test_countersunk_hole_gets_teardrop():
         pts = np.column_stack([np.full_like(zs, x_probe), np.full_like(zs, 15.0), zs])
         top = zs[~meshutil.points_inside(v, f, pts)].max()
         assert top == pytest.approx(15 + rho * np.sqrt(2), abs=0.08)
+
+
+def test_side_breaking_countersink_has_straight_flanks():
+    """Wo die Senkung seitlich ausbricht, darf das Dach nicht verbogen werden (Zickzack)."""
+    m = b.plate_with_side_breaking_countersink()
+    an, res = analyse_apply(m)
+    assert [(d.fixable, d.shape) for d in res.decisions] == [(True, "teardrop")]
+    v, f = check_result(m, res)
+    # Senkung: x = 0 (ρ = 4.5) bis x = 2.25 (ρ = 2.25); bei x = 0.5 ist ρ = 4.0 -> seitlich offen (y = 0)
+    x0, rho = 0.5, 4.0
+    apex = 15 + rho * np.sqrt(2)
+    for dy in (0.0, 1.0, 2.0):   # zur geschlossenen Seite (+y): gerade 45°-Flanke
+        zs = np.arange(15, 23, 0.01)
+        pts = np.column_stack([np.full_like(zs, x0), np.full_like(zs, 4.0 + dy), zs])
+        top = zs[~meshutil.points_inside(v, f, pts)].max()
+        assert top == pytest.approx(apex - dy, abs=0.1)

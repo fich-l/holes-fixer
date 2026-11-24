@@ -39,6 +39,43 @@ def _classify(v: np.ndarray, f: np.ndarray, hole: detect.Hole, original: set[tup
     return cls
 
 
+def start_view(v: np.ndarray, f: np.ndarray, hole: detect.Hole, desired: float) -> dict:
+    """Startansicht, in der das Loch frei zu sehen ist.
+
+    Ziel ist eine Lochmündung (Ende inkl. Senkung). Zuerst wird die offenere Seite gewählt
+    (mittlere freie Sicht über mehrere Blickrichtungen – so blickt man nicht „durch“ ein
+    gegenüberliegendes Teil, nur weil ein Strahl zufällig durch dessen Bohrung passt). Auf dieser
+    Seite gewinnt die Richtung, aus der die ganze Mündung (Mitte und Rand) frei zu sehen ist."""
+    dirs = ((20, 15), (20, -15), (10, 0), (30, 30), (30, -30), (0, 0), (40, 0))
+    sides = []
+    for sign, end in ((-1.0, "lo"), (1.0, "hi")):
+        cone = hole.cone_lo if end == "lo" else hole.cone_hi
+        t_end = (hole.t_lo if end == "lo" else hole.t_hi) + sign * (cone[0] if cone else 0.0)
+        mouth = hole.point(t_end)
+        cands = []
+        for elev, az in dirs:
+            e, a = math.radians(elev), math.radians(az)
+            d = sign * hole.axis * math.cos(e) * math.cos(a) + hole.up * math.sin(e) + hole.side * math.cos(e) * math.sin(a)
+            d = d / np.linalg.norm(d)
+            free = meshutil.ray_first_hit(v, f, mouth + 0.05 * d, d)
+            cam = mouth + d * (min(free * 0.9, desired) if np.isfinite(free) else desired)
+            vis = 0.0
+            for off in (np.zeros(3), hole.side, -hole.side, hole.up, -hole.up):
+                p = mouth + 0.8 * hole.radius * off
+                ray = cam - p
+                length = float(np.linalg.norm(ray))
+                hit = meshutil.ray_first_hit(v, f, p + 0.05 * ray / length, ray / length)
+                vis += min(hit, length) / length
+            cands.append((vis / 5.0 + 0.2 * min(free, desired) / desired, d, free))
+        openness = float(np.mean([min(c[2], desired) / desired for c in cands]))
+        sides.append((openness, max(c[0] for c in cands), mouth, cands))
+    openness, _, mouth, cands = max(sides, key=lambda s_: (round(s_[0], 3), s_[1]))
+    _score, d, free = max(cands, key=lambda c: c[0])
+    dist = max(min(desired, 0.9 * free), 2.5 * hole.radius)
+    return {"target": np.round(mouth - hole.center, 3).tolist(), "dir": np.round(d, 6).tolist(),
+            "dist": round(float(dist), 3)}
+
+
 def _pack(v: np.ndarray, f: np.ndarray, cls: np.ndarray, center: np.ndarray) -> dict:
     return {
         "pos": np.round(v - center, 3).reshape(-1).tolist(),
@@ -81,6 +118,10 @@ def hole_preview(solid: mf.Manifold, hole: detect.Hole, cut: mf.Manifold | None,
         "after": None,
     }
     original_keys: set[tuple] = set()
+    if not half:
+        sv, sf = meshutil.from_manifold(solid)
+        desired = out["radius"] / math.sin(math.radians(17.5)) * 1.15
+        out["view"] = start_view(sv, sf, hole, desired)
     for state, body in bodies.items():
         v, f = meshutil.from_manifold(body)
         if len(f) > MAX_TRIANGLES:

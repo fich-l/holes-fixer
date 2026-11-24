@@ -305,6 +305,7 @@ const Viewer = (() => {
   const COLORS = [[0.73, 0.75, 0.77], [0.73, 0.75, 0.77], [0.87, 0.90, 0.93], [0.36, 0.61, 0.84]];
   let gl = null, prog = null, buf = null, count = 0, ctx2d = null, tris2d = null;
   let data = null, mode = "after", variant = "full", yaw = 0, pitch = 0, dist = 10, home = null, R = 5, EXT = 50;
+  let target = [0, 0, 0];
 
   try { gl = canvas.getContext("webgl", {antialias: true}) || canvas.getContext("experimental-webgl"); } catch (e) { gl = null; }
   if (gl) {
@@ -328,8 +329,9 @@ const Viewer = (() => {
   const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
   const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
   function view() {
-    const eye = [dist*Math.cos(pitch)*Math.cos(yaw), dist*Math.cos(pitch)*Math.sin(yaw), dist*Math.sin(pitch)];
-    const f = norm(sub([0, 0, 0], eye)); let s = cross(f, [0, 0, 1]);
+    const eye = [target[0] + dist*Math.cos(pitch)*Math.cos(yaw), target[1] + dist*Math.cos(pitch)*Math.sin(yaw),
+                 target[2] + dist*Math.sin(pitch)];
+    const f = norm(sub(target, eye)); let s = cross(f, [0, 0, 1]);
     if (Math.hypot(...s) < 1e-6) s = [1, 0, 0]; s = norm(s); const u = cross(s, f);
     return {m: [s[0], u[0], -f[0], 0, s[1], u[1], -f[1], 0, s[2], u[2], -f[2], 0,
                 -dot(s, eye), -dot(u, eye), dot(f, eye), 1], s, u, f};
@@ -390,8 +392,14 @@ const Viewer = (() => {
       ? norm([sd[0] + 0.15*sgn*ax[0] + 0.2*up[0], sd[1] + 0.15*sgn*ax[1] + 0.2*up[1], sd[2] + 0.15*sgn*ax[2] + 0.2*up[2]])
       : norm([sgn*ax[0] + 0.35*up[0], sgn*ax[1] + 0.35*up[1], sgn*ax[2] + 0.35*up[2]]);
     const size = R;
-    home = {yaw: Math.atan2(d[1], d[0]), pitch: Math.asin(Math.max(-1, Math.min(1, d[2]))), dist: size / Math.sin(17.5*Math.PI/180) * 1.1};
-    ({yaw, pitch, dist} = home);
+    home = {yaw: Math.atan2(d[1], d[0]), pitch: Math.asin(Math.max(-1, Math.min(1, d[2]))),
+            dist: size / Math.sin(17.5*Math.PI/180) * 1.1, target: [0, 0, 0]};
+    if (variant === "full" && data.view) {   // freie Sicht auf die Lochmündung (vom Plugin berechnet)
+      const v = data.view.dir;
+      home = {yaw: Math.atan2(v[1], v[0]), pitch: Math.asin(Math.max(-1, Math.min(1, v[2]))), dist: data.view.dist,
+              target: data.view.target};
+    }
+    ({yaw, pitch, dist, target} = home);
   }
   function show(rehome) {
     const state = mode === "after" && data.after ? data.after : data.before;
@@ -411,14 +419,14 @@ const Viewer = (() => {
     drag = [e.clientX, e.clientY]; draw(); });
   canvas.addEventListener("pointerup", () => { drag = null; });
   canvas.addEventListener("wheel", e => { e.preventDefault(); dist *= Math.exp(e.deltaY * 0.0015); dist = Math.max(R*0.3, Math.min(Math.max(R*20, EXT*4), dist)); draw(); }, {passive: false});
-  canvas.addEventListener("dblclick", () => { if (home) { ({yaw, pitch, dist} = home); draw(); } });
+  canvas.addEventListener("dblclick", () => { if (home) { ({yaw, pitch, dist, target} = home); draw(); } });
   window.addEventListener("resize", draw);
   $("vb_before").onclick = () => { mode = "before"; if (data) show(); };
   $("vb_after").onclick = () => { mode = "after"; if (data) show(); };
   // Ansicht wechseln: neue Daten anfordern (es wird nur die gewählte Ansicht übertragen)
   $("vb_half").onclick = () => { variant = "half"; if (currentKey) requestPreview(currentKey); };
   $("vb_full").onclick = () => { variant = "full"; if (currentKey) requestPreview(currentKey); };
-  $("vb_reset").onclick = () => { if (home) { ({yaw, pitch, dist} = home); draw(); } };
+  $("vb_reset").onclick = () => { if (home) { ({yaw, pitch, dist, target} = home); draw(); } };
 
   return {
     load(d) { const same = data && home && data.center.join() === d.center.join() && data.variant === d.variant;

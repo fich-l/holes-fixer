@@ -51,7 +51,8 @@ Orcas Datenordner und braucht keine Dateiberechtigung.
    anpassbaren Löcher sind angehakt.
 3. **3D-Vorschau** rechts: Zeile anklicken. Gezeigt wird das **ganze Teil**, **Vorher** und
    **Nachher** (mit der gewählten Form; gewähltes Loch blau). Die Ansicht
-   startet am Loch; herauszoomen zeigt das ganze Teil. **Schnitt** schneidet das Teil zusätzlich
+   startet an der Lochmündung, aus einer Richtung, aus der das Loch frei zu sehen ist (keine
+   anderen Teile davor); herauszoomen zeigt das ganze Teil. **Schnitt** schneidet das Teil zusätzlich
    längs durch die Lochachse auf. Ziehen dreht, Mausrad zoomt, Doppelklick setzt zurück.
 4. **Ausgewählte anpassen**: Das Plugin prüft den Platz für jedes Loch mit der gewählten Form noch
    einmal gegen den Zwischenstand (andere neue Dächer) und führt dann die Booleans aus.

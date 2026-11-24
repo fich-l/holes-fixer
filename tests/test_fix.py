@@ -303,3 +303,23 @@ def test_large_inner_fillet_is_not_a_hole():
     m = (u + b.box((40.0, 30.0, 6.0), origin=(0, 15, 0))) - inner.scale((1, 1.4, 0.8)).translate((0, -12, 4))
     an = pipeline.analyse_object(make_obj(m), Settings())
     assert all(h.fit_residual <= 0.09 for h in an.holes)
+
+
+def test_preview_start_view_sees_the_hole():
+    """Zwei Türme mit koaxialen Bohrungen: die Startansicht kommt jeweils von der freien Seite,
+    nicht durch den anderen Turm hindurch (auch wenn ein Strahl durch dessen Bohrung passt)."""
+    from holes_fixer import preview
+    towers = b.box((20, 10, 30), origin=(0, 0, 0)) + b.box((20, 10, 30), origin=(0, 40, 0)) + b.box((20, 50, 5))
+    m = towers - b.cylinder(np.array([10, 25, 18.0]), np.array([0, 1.0, 0]), 3.0, 80)
+    an = pipeline.analyse_object(make_obj(m), Settings())
+    v, f = meshutil.from_manifold(an.solid)
+    holes = [h for h in an.holes if h.status == "candidate"]
+    assert len(holes) == 2
+    for h in holes:
+        view = preview.hole_preview(an.solid, h, None)["view"]
+        target = h.center + np.array(view["target"])
+        d = np.array(view["dir"])
+        outward = 1.0 if (target - h.center) @ h.axis > 0 else -1.0
+        tower_side = 1.0 if h.center[1] > 25 else -1.0     # Turm bei y 40–50: Blick von +y
+        assert outward * h.axis[1] * tower_side > 0
+        assert meshutil.ray_first_hit(v, f, target + 0.05 * d, d) > view["dist"]

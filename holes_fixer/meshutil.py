@@ -118,6 +118,26 @@ def points_inside(v: np.ndarray, f: np.ndarray, pts: np.ndarray) -> np.ndarray:
     return result
 
 
+def ray_first_hit(v: np.ndarray, f: np.ndarray, origin: np.ndarray, direction: np.ndarray,
+                  t_min: float = 1e-6) -> float:
+    """Abstand bis zum ersten Dreieck entlang des Strahls (inf, wenn keins getroffen wird)."""
+    a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
+    e1, e2 = b - a, c - a
+    d = np.asarray(direction, np.float64)
+    h = np.cross(d, e2)
+    det = np.einsum("ij,ij->i", e1, h)
+    ok = np.abs(det) > 1e-12
+    inv = np.zeros_like(det)
+    inv[ok] = 1.0 / det[ok]
+    s = np.asarray(origin, np.float64) - a
+    u = np.einsum("ij,ij->i", s, h) * inv
+    q = np.cross(s, e1)
+    w = (q @ d) * inv
+    t = np.einsum("ij,ij->i", e2, q) * inv
+    hit = ok & (u >= 0) & (w >= 0) & (u + w <= 1) & (t > t_min)
+    return float(t[hit].min()) if hit.any() else float("inf")
+
+
 def to_manifold(v: np.ndarray, f: np.ndarray):
     """numpy-Mesh -> manifold3d.Manifold (float64)."""
     import manifold3d as mf

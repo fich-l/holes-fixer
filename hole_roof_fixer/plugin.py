@@ -1,0 +1,325 @@
+"""Dünne Orca-Schicht: Modell lesen, Dialog, Projekt-Export und Übergabe an Orca.
+
+Threading (Orca 2.5.2): execute() läuft auf einem Script-Worker. UI-Callbacks
+(on_message) laufen auf dem UI-Thread. export_3mf_copy() verlangt den UI-Thread,
+deshalb passiert der Export in on_message. Rechenarbeit bleibt auf dem Worker.
+"""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import traceback
+from pathlib import Path
+
+import numpy as np
+
+import orca
+
+from . import pipeline, project3mf, report
+from .settings import Settings
+
+PLUGIN_NAME = "Hole Roof Fixer"
+EXPORT_NAME = "HoleFixer_Export.3mf"
+PROJECT_NAME = "HoleFixer_Projekt.3mf"
+
+
+# ------------------------------------------------------------------ Pfade / Rechte
+
+def work_dir() -> Path:
+    """Arbeitsordner im Plugin-Installationsordner (liegt in data_dir(), daher ohne Rückfrage beschreibbar)."""
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if parent.name == "__whl_extracted__":
+            return parent.parent / "work"
+    return here.parent / "work"
+
+
+def app_bundle() -> str | None:
+    for cand in (sys.executable, getattr(sys, "_base_executable", "")):
+        if not cand:
+            continue
+        for p in Path(cand).resolve().parents:
+            if p.suffix == ".app":
+                return str(p)
+    return None
+
+
+def open_argv(files: list[Path]) -> list[str]:
+    app = app_bundle()
+    base = ["open", "-a", app] if app else ["open"]
+    return base + [str(f) for f in files]
+
+
+def declare_permissions() -> None:
+    """Einzige benötigte Berechtigung: das Ergebnisprojekt per `open -a OrcaSlicer` öffnen."""
+    if sys.platform != "darwin":
+        return
+    try:
+        orca.request_permissions(process=[str(open_argv([work_dir() / PROJECT_NAME]))])
+    except AttributeError:
+        pass
+
+
+# ------------------------------------------------------------------ Modell lesen
+
+def read_objects(model, indices: list[int] | None = None) -> list[pipeline.ObjectInput]:
+    out = []
+    for oi, obj in enumerate(model.objects()):
+        if indices is not None and oi not in indices:
+            continue
+        parts, notes = [], []
+        vols = obj.volumes()
+        for vi, vol in enumerate(vols):
+            if vol.is_model_part():
+                mesh = vol.mesh()
+                parts.append(pipeline.PartInput(
+                    vi, vol.name,
+                    np.array(mesh.vertices(), dtype=np.float64),
+                    np.array(mesh.triangles(), dtype=np.int64),
+                    np.array(vol.matrix(), dtype=np.float64)))
+            elif vol.is_negative_volume():
+                notes.append("Negativvolumen wird nicht berücksichtigt")
+        if obj.instance_count() > 1:
+            notes.append("mehrere Instanzen: ausgewertet und kopiert wird nur Instanz 1")
+        if obj.is_fdm_support_painted() or obj.is_seam_painted() or obj.is_mm_painted():
+            notes.append("Bemalung an geänderten Teilen geht verloren")
+        inst = obj.instance(0)
+        o = pipeline.ObjectInput(oi, obj.name or f"Objekt {oi + 1}", parts,
+                                 np.array(inst.matrix(), dtype=np.float64), obj.instance_count(),
+                                 sorted(set(notes)), len(vols))
+        out.append(o)
+    return out
+
+
+# ------------------------------------------------------------------ Sitzung
+
+class Session:
+    def __init__(self, cap):
+        self.cap = cap
+        self.q: queue.Queue = queue.Queue()
+        self.cancel = threading.Event()
+        self.window = None
+        self.settings = Settings.from_dict(self._load_config())
+        self.export_path: Path | None = None
+        self.export_error = ""
+        self.analyses: list[pipeline.ObjectAnalysis] = []
+        self.to_open: list[Path] = []
+        self.scope = "plate"
+
+    # ---------------- Konfiguration
+    def _load_config(self) -> dict:
+        try:
+            return json.loads(self.cap.get_config() or "{}")
+        except Exception:  # noqa: BLE001
+            return {}
+
+    # ---------------- UI-Thread
+    def on_message(self, msg):
+        try:
+            cmd = (msg or {}).get("cmd")
+            if cmd == "ready":
+                self._export_project()
+                self.q.put(("analyse", None))
+            elif cmd == "analyse":
+                self.settings = Settings.from_dict(msg.get("settings"))
+                self.scope = msg.get("scope", self.scope)
+                self.cap.save_config(json.dumps(self.settings.to_dict()))
+                self.cancel.clear()
+                self.q.put(("analyse", None))
+            elif cmd == "apply":
+                self.cancel.clear()
+                self.q.put(("apply", list(msg.get("selection") or [])))
+            elif cmd == "cancel":
+                self.cancel.set()
+            elif cmd == "open":
+                self._open_in_orca()
+            elif cmd == "close":
+                self.q.put(("close", None))
+                if self.window is not None:
+                    self.window.close()
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            self.post({"type": "error", "text": f"{type(exc).__name__}: {exc}"})
+
+    def on_close(self, *_):
+        self.cancel.set()
+        self.q.put(("close", None))
+
+    def _export_project(self):
+        if self.export_path is not None or self.export_error:
+            return
+        try:
+            wd = work_dir()
+            wd.mkdir(parents=True, exist_ok=True)
+            path = wd / EXPORT_NAME
+            orca.host.plater().export_3mf_copy(str(path))
+            self.export_path = path
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            self.export_error = f"{type(exc).__name__}: {exc}"
+
+    def _open_in_orca(self):
+        if not self.to_open:
+            return
+        argv = open_argv(self.to_open)
+        try:
+            subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+            self.post({"type": "opened", "files": [p.name for p in self.to_open]})
+        except Exception as exc:  # noqa: BLE001
+            self.post({"type": "error", "text": f"Öffnen fehlgeschlagen ({exc}). Datei liegt in: {self.to_open[0].parent}"})
+
+    # ---------------- Worker
+    def post(self, payload):
+        if self.window is not None:
+            try:
+                self.window.post(payload)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def run(self):
+        html = (Path(__file__).parent / "ui" / "dialog.html").read_text(encoding="utf-8")
+        html = html.replace("/*INITIAL*/null", json.dumps({"settings": self.settings.to_dict()}))
+        ui = orca.host.ui
+        self.window = ui.create_window(html=html, title=PLUGIN_NAME, width=1100, height=760,
+                                       on_message=self.on_message, on_close=self.on_close,
+                                       style=ui.WINDOW_MODAL)
+        while True:
+            try:
+                cmd, arg = self.q.get(timeout=1.0)
+            except queue.Empty:
+                if not self.window.is_open():
+                    break
+                continue
+            if cmd == "close":
+                break
+            try:
+                if cmd == "analyse":
+                    self.analyse()
+                elif cmd == "apply":
+                    self.apply(arg)
+            except Exception as exc:  # noqa: BLE001
+                traceback.print_exc()
+                self.post({"type": "error", "text": f"{type(exc).__name__}: {exc}"})
+        return orca.ExecutionResult.success(message="")
+
+    def _object_indices(self) -> tuple[list[int] | None, str]:
+        model = orca.host.model()
+        if self.scope == "all" or self.export_path is None:
+            return None, "alle Objekte"
+        plates = project3mf.object_plates(str(self.export_path))
+        cur = model.current_plate_index()
+        idx = [i for i, p in enumerate(plates) if p == cur]
+        return idx, f"Platte {cur + 1}"
+
+    def analyse(self):
+        self.post({"type": "status", "text": "Lese Modell …", "progress": 0.0})
+        indices, scope_text = self._object_indices()
+        objs = read_objects(orca.host.model(), indices)
+        self.analyses = []
+        for k, obj in enumerate(objs):
+            if self.cancel.is_set():
+                self.post({"type": "status", "text": "Abgebrochen", "progress": None})
+                return
+            ntri = sum(len(p.triangles) for p in obj.parts)
+            self.post({"type": "status", "text": f"Analysiere {obj.name} ({ntri} Dreiecke) …",
+                       "progress": k / max(len(objs), 1)})
+            self.analyses.append(pipeline.analyse_object(obj, self.settings))
+        rows = report.hole_rows(self.analyses, self.settings)
+        self.post({"type": "results", "rows": rows, "scope": scope_text, "objects": len(objs),
+                   "settings": self.settings.to_dict(),
+                   "export_ok": self.export_path is not None, "export_error": self.export_error})
+
+    def apply(self, selection: list[str]):
+        chosen: dict[int, set[int]] = {}
+        for key in selection:
+            oi, hi = str(key).split(":")
+            chosen.setdefault(int(oi), set()).add(int(hi))
+        results, skipped = [], []
+        work = [an for an in self.analyses if an.obj.index in chosen]
+        for k, an in enumerate(work):
+            if self.cancel.is_set():
+                self.post({"type": "status", "text": "Abgebrochen", "progress": None})
+                return
+            self.post({"type": "status", "text": f"Passe {an.obj.name} an …", "progress": k / max(len(work), 1)})
+            res = pipeline.apply_object(an, self.settings, chosen[an.obj.index])
+            results.append(res)
+        skipped = [an for an in self.analyses if an.obj.index not in chosen]
+        changed = [r for r in results if r.changed]
+        rep = report.final_report(results, skipped, self.settings)
+        out_info = {"method": None, "files": [], "message": ""}
+        if changed:
+            out_info = self._write_output(changed)
+        print(report.report_text(rep))
+        self.post({"type": "report", "report": rep, "output": out_info})
+
+    def _write_output(self, changed: list[pipeline.ObjectResult]) -> dict:
+        wd = work_dir()
+        wd.mkdir(parents=True, exist_ok=True)
+        model = orca.host.model()
+        # Weg B: Projektkopie + neue Platte
+        if self.export_path is not None:
+            try:
+                new_objs = []
+                for r in changed:
+                    parts = {pr.part.volume_index: project3mf.NewPart(pr.vertices, pr.triangles)
+                             for pr in r.parts if pr.changed}
+                    new_objs.append(project3mf.NewObject(r.analysis.obj.index,
+                                                         r.analysis.obj.volume_count or len(r.analysis.obj.parts),
+                                                         parts))
+                dst = wd / PROJECT_NAME
+                info = project3mf.add_plate_with_objects(str(self.export_path), str(dst),
+                                                         len(model.objects()), new_objs)
+                self.to_open = [dst]
+                msg = (f"Projekt mit neuer Platte {info.plate_number} gespeichert. Orca öffnet es; "
+                       "je nach Einstellung „Einzelinstanz“ in einem neuen Fenster oder mit Rückfrage.")
+                if info.moved_existing:
+                    msg += " Hinweis: Durch die zusätzliche Platte hat Orca das Plattenraster umgestellt."
+                return {"method": "B", "files": [str(dst)], "message": msg}
+            except project3mf.ProjectEditError as exc:
+                fallback_reason = str(exc)
+            except Exception as exc:  # noqa: BLE001
+                traceback.print_exc()
+                fallback_reason = f"{type(exc).__name__}: {exc}"
+        else:
+            fallback_reason = f"Projekt-Export nicht möglich ({self.export_error})"
+        # Weg A: korrigierte Objekte als STL importieren
+        files = []
+        for r in changed:
+            v, f = r.world_mesh()
+            safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in r.analysis.obj.name)[:40]
+            path = wd / f"HoleFixer_{r.analysis.obj.index + 1}_{safe}.stl"
+            project3mf.write_stl(str(path), v, f, r.analysis.obj.name)
+            files.append(path)
+        self.to_open = files
+        return {"method": "A", "files": [str(p) for p in files],
+                "message": f"Fallback (Import auf die aktuelle Platte): {fallback_reason}"}
+
+
+# ------------------------------------------------------------------ Registrierung
+
+class HoleRoofFixer(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return PLUGIN_NAME
+
+    def get_default_config(self):
+        return Settings().to_dict()
+
+    def execute(self):
+        try:
+            return Session(self).run()
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            return orca.ExecutionResult.failure(orca.PluginResult.RecoverableError,
+                                                f"{type(exc).__name__}: {exc}")
+
+
+@orca.plugin
+class HoleRoofFixerPlugin(orca.base):
+    def register_capabilities(self):
+        declare_permissions()
+        orca.register_capability(HoleRoofFixer)

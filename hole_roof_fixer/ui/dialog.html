@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Hole Roof Fixer</title>
+<style>
+  :root {
+    --bg: var(--orca-bg, #ffffff); --fg: var(--orca-fg, #262e30); --muted: var(--orca-muted, #6b7378);
+    --accent: var(--orca-accent, #009688); --accent-fg: var(--orca-accent-fg, #ffffff);
+    --border: var(--orca-border, #d8dcdf); --ok: #2e7d32; --warn: #b26a00; --bad: #c62828;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px 16px; background: var(--bg); color: var(--fg);
+         font: 13px/1.4 var(--orca-font, -apple-system, system-ui, sans-serif); }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  fieldset { border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px 10px; margin: 0 0 12px; }
+  legend { color: var(--muted); padding: 0 4px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: end; }
+  label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 12px; }
+  label.inline { flex-direction: row; align-items: center; gap: 6px; color: var(--fg); font-size: 13px; }
+  input[type=number] { width: 82px; }
+  input, select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border);
+                  border-radius: 4px; padding: 3px 6px; }
+  button { font: inherit; border: 1px solid var(--border); background: var(--bg); color: var(--fg);
+           border-radius: 4px; padding: 5px 12px; cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { display: flex; align-items: center; gap: 10px; min-height: 26px; margin: 4px 0 8px; color: var(--muted); }
+  progress { width: 220px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; position: sticky; top: 0; background: var(--bg); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .tablewrap { max-height: 380px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); } .muted { color: var(--muted); }
+  .small { font-size: 11px; color: var(--muted); }
+  svg.pv { display: block; }
+  #actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+  #report { margin-top: 12px; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; display: none; }
+  #report ul { margin: 4px 0 8px 18px; padding: 0; }
+  #error { color: var(--bad); white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<fieldset>
+  <legend>Einstellungen</legend>
+  <div class="grid">
+    <label>Dachform
+      <select id="shape">
+        <option value="teardrop">Teardrop</option>
+        <option value="capped">Gekappter Teardrop</option>
+        <option value="flat">Flaches Dach</option>
+      </select></label>
+    <label>Grenzwinkel (°)<input id="max_overhang_deg" type="number" min="15" max="80" step="1"></label>
+    <label>Kappungshöhe (mm)<input id="cap_height_mm" type="number" min="0" step="0.1"></label>
+    <label>Mindestwand (mm)<input id="min_wall_mm" type="number" min="0" step="0.1"></label>
+    <label class="inline"><input id="min_diameter_enabled" type="checkbox"> Ø min
+      <input id="min_diameter_mm" type="number" min="0" step="0.1"> mm</label>
+    <label class="inline"><input id="max_diameter_enabled" type="checkbox"> Ø max
+      <input id="max_diameter_mm" type="number" min="0" step="0.1"> mm</label>
+    <label>Objekte
+      <select id="scope"><option value="plate">aktuelle Platte</option><option value="all">alle Platten</option></select></label>
+    <button id="analyse">Neu analysieren</button>
+  </div>
+</fieldset>
+
+<div id="status"><progress id="prog" max="1" value="0"></progress><span id="statustext">Starte …</span>
+  <button id="cancel" style="display:none">Abbrechen</button></div>
+<div id="error"></div>
+
+<div class="tablewrap">
+<table>
+  <thead><tr>
+    <th><input type="checkbox" id="all" title="alle anpassbaren"></th>
+    <th>Objekt</th><th>#</th><th>Ø mm</th><th>Achse</th><th>Art</th><th>Überhang</th>
+    <th>Vorschlag / Grund</th><th>Querschnitt</th>
+  </tr></thead>
+  <tbody id="rows"><tr><td colspan="9" class="muted">Noch keine Ergebnisse.</td></tr></tbody>
+</table>
+</div>
+<div id="notes" class="small"></div>
+
+<div id="report"></div>
+
+<div id="actions">
+  <button id="close">Schließen</button>
+  <button id="apply" class="primary" disabled>Ausgewählte anpassen</button>
+</div>
+
+<script>
+const INITIAL = /*INITIAL*/null;
+const $ = (id) => document.getElementById(id);
+const fields = ["shape", "max_overhang_deg", "cap_height_mm", "min_wall_mm",
+                "min_diameter_enabled", "min_diameter_mm", "max_diameter_enabled", "max_diameter_mm"];
+let rows = [];
+let busy = false;
+
+function send(obj) { if (window.orca && window.orca.postMessage) window.orca.postMessage(obj); }
+
+function setSettings(s) {
+  if (!s) return;
+  for (const k of fields) {
+    const el = $(k); if (!el || !(k in s)) continue;
+    if (el.type === "checkbox") el.checked = !!s[k]; else el.value = s[k];
+  }
+}
+function getSettings() {
+  const s = {};
+  for (const k of fields) {
+    const el = $(k);
+    s[k] = el.type === "checkbox" ? el.checked : (el.type === "number" ? parseFloat(el.value) : el.value);
+  }
+  return s;
+}
+function setBusy(b, text, p) {
+  busy = b;
+  $("analyse").disabled = b; $("apply").disabled = b || !rows.some(r => r.fixable);
+  $("cancel").style.display = b ? "" : "none";
+  if (text !== undefined) $("statustext").textContent = text;
+  const pr = $("prog");
+  if (p === null || p === undefined) pr.removeAttribute("value"); else pr.value = p;
+  pr.style.visibility = b ? "visible" : "hidden";
+}
+function esc(t) { return String(t ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
+
+function preview(r) {
+  const W = 64, S = 16, cx = W / 2, cy = 40;
+  let s = `<svg class="pv" width="${W}" height="60" viewBox="0 0 ${W} 60">`;
+  const n = r.preview && r.preview.segments >= 3 ? r.preview.segments : 48;
+  const pts = [];
+  for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n; pts.push([cx + S * Math.cos(a), cy - S * Math.sin(a)]); }
+  s += `<polygon points="${pts.map(p => p.join(",")).join(" ")}" fill="none" stroke="currentColor" stroke-opacity=".45"/>`;
+  if (r.preview && r.preview.profile) {
+    const pp = r.preview.profile.map(([x, y]) => [cx + S * x, cy - S * y]);
+    s += `<polygon points="${pp.map(p => p.join(",")).join(" ")}" fill="var(--accent)" fill-opacity=".25" stroke="var(--accent)"/>`;
+  }
+  return s + "</svg>";
+}
+
+function render() {
+  const tb = $("rows");
+  if (!rows.length) { tb.innerHTML = `<tr><td colspan="9" class="muted">Keine kritischen Löcher gefunden.</td></tr>`; return; }
+  tb.innerHTML = rows.map(r => {
+    const cb = r.fixable ? `<input type="checkbox" class="sel" data-key="${r.key}" checked>` : "";
+    let verdict;
+    if (r.fixable) {
+      verdict = `<span class="ok">${esc(r.shape_label)}</span>` +
+        (r.fallback ? ` <span class="warn">(Fallback: ${r.attempts.filter(a => !a.ok).map(a => esc(a.shape) + " – " + esc(a.reason)).join("; ")})</span>` : "");
+    } else if (r.status === "filtered") {
+      verdict = `<span class="muted">gefiltert – ${esc(r.detail)}</span>`;
+    } else {
+      verdict = `<span class="bad">nicht anpassbar</span> – ${esc(r.detail || r.reason)}`;
+    }
+    if (r.status === "error") {
+      return `<tr><td></td><td>${esc(r.object)}</td><td colspan="7" class="bad">${esc(r.reason)}</td></tr>`;
+    }
+    return `<tr><td>${cb}</td><td>${esc(r.object)}</td><td class="num">${r.hole}</td>
+      <td class="num">${r.diameter.toFixed(2)}</td><td>${esc(r.axis)}</td><td>${esc(r.type)}</td>
+      <td class="num">${r.overhang.toFixed(0)}°</td><td>${verdict}</td><td>${preview(r)}</td></tr>`;
+  }).join("");
+  const notes = new Map();
+  for (const r of rows) for (const n of (r.notes || [])) notes.set(r.object + ": " + n, 1);
+  $("notes").textContent = [...notes.keys()].join(" · ");
+}
+
+function selection() { return [...document.querySelectorAll("input.sel:checked")].map(e => e.dataset.key); }
+
+function showReport(rep, out) {
+  const el = $("report"); el.style.display = "block";
+  let h = `<h2>Abschlussbericht</h2>`;
+  h += `<div><b>${rep.fixed.length}</b> Loch/Löcher angepasst`;
+  const parts = Object.entries(rep.by_shape).map(([k, v]) => `${esc(k)}: ${v}`);
+  if (parts.length) h += ` (${parts.join(", ")})`;
+  if (rep.fallbacks) h += `, davon ${rep.fallbacks} mit Fallback`;
+  h += `.</div>`;
+  if (rep.fixed.length) {
+    h += `<ul>` + rep.fixed.map(e => `<li>${esc(e.object)} – Loch ${e.hole} (Ø ${e.diameter} mm): ${esc(e.shape)}` +
+      (e.fallback ? ` <span class="warn">(statt ${e.tried.map(esc).join(", ")})</span>` : "") + `</li>`).join("") + `</ul>`;
+  }
+  if (rep.not_fixed.length) {
+    h += `<div><b>${rep.not_fixed.length}</b> nicht anpassbar:</div><ul>` +
+      rep.not_fixed.map(e => `<li>${esc(e.object)} – Loch ${e.hole}${e.diameter ? ` (Ø ${e.diameter} mm)` : ""}: ${esc(e.detail || e.reason)}</li>`).join("") + `</ul>`;
+  }
+  if (out && out.method) {
+    h += `<div class="small">${esc(out.message)}<br>${out.files.map(esc).join("<br>")}</div>`;
+    h += `<div style="margin-top:6px"><button id="reopen">Erneut in Orca öffnen</button></div>`;
+  } else {
+    h += `<div class="small">Keine Änderungen – es wurde nichts erzeugt.</div>`;
+  }
+  el.innerHTML = h;
+  const ro = $("reopen"); if (ro) ro.onclick = () => send({cmd: "open"});
+  el.scrollIntoView({behavior: "smooth"});
+}
+
+function onMessage(m) {
+  if (!m || !m.type) return;
+  if (m.type === "status") { setBusy(m.progress !== null, m.text, m.progress); }
+  else if (m.type === "results") {
+    rows = m.rows || []; setSettings(m.settings); render(); $("report").style.display = "none";
+    const n = rows.filter(r => r.fixable).length;
+    let t = `${m.scope}: ${m.objects} Objekt(e), ${rows.filter(r => r.status !== "error").length} kritische(s) Loch/Löcher, ${n} anpassbar.`;
+    if (!m.export_ok) t += " Projekt-Export nicht möglich – Ergebnis wird auf die aktuelle Platte importiert.";
+    setBusy(false, t, 1); $("all").checked = true;
+  }
+  else if (m.type === "report") {
+    setBusy(false, "Fertig.", 1); showReport(m.report, m.output);
+    if (m.output && m.output.method) send({cmd: "open"});
+  }
+  else if (m.type === "opened") { $("statustext").textContent = "An Orca übergeben: " + m.files.join(", "); }
+  else if (m.type === "error") { setBusy(false, "Fehler", 0); $("error").textContent = m.text; }
+}
+
+$("analyse").onclick = () => { $("error").textContent = ""; setBusy(true, "Analysiere …", null);
+  send({cmd: "analyse", settings: getSettings(), scope: $("scope").value}); };
+$("apply").onclick = () => { const sel = selection();
+  if (!sel.length) { $("statustext").textContent = "Keine Löcher ausgewählt."; return; }
+  $("error").textContent = ""; setBusy(true, "Passe an …", null); send({cmd: "apply", selection: sel}); };
+$("cancel").onclick = () => send({cmd: "cancel"});
+$("close").onclick = () => send({cmd: "close"});
+$("all").onchange = (e) => document.querySelectorAll("input.sel").forEach(c => c.checked = e.target.checked);
+
+if (INITIAL) setSettings(INITIAL.settings);
+setBusy(true, "Exportiere Projekt und analysiere …", null);
+(function boot(tries) {
+  // die Orca-Brücke kann einen Moment nach dem Seitenstart verfügbar werden
+  if (!(window.orca && window.orca.onMessage)) {
+    if (tries > 200) { setBusy(false, "Keine Verbindung zu OrcaSlicer.", 0); return; }
+    return setTimeout(() => boot(tries + 1), 25);
+  }
+  window.orca.onMessage(onMessage);
+  send({cmd: "ready"});
+})(0);
+</script>
+</body>
+</html>

@@ -30,6 +30,7 @@ class ObjectInput:
     instance_matrix: np.ndarray   # Objekt -> Welt (Instanz 0)
     instance_count: int = 1
     notes: list[str] = field(default_factory=list)
+    volume_count: int = 0          # alle Volumen inkl. Modifier (für die 3MF-Zuordnung)
 
     def part_to_world(self, part: PartInput) -> np.ndarray:
         return np.asarray(self.instance_matrix, float) @ np.asarray(part.matrix, float)

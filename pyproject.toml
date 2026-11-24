@@ -3,7 +3,7 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "hole_roof_fixer"
+name = "Hole-Roof-Fixer"
 version = "0.1.0"
 description = "Hole Roof Fixer: formt kritisch überhängende Lochdecken in druckbare Dächer um (Teardrop, gekappt, flach)."
 authors = [{ name = "Hole Roof Fixer" }]

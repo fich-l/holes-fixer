@@ -364,3 +364,20 @@ def write_stl(path: str, v: np.ndarray, f: np.ndarray, name: str = "hole_fixer")
         fh.write(name.encode("ascii", "replace")[:80].ljust(80, b" "))
         fh.write(struct.pack("<I", len(f)))
         fh.write(rec.tobytes())
+
+
+def object_plates(path: str) -> list[int | None]:
+    """Platte (0-basiert) der ersten Instanz je Modellobjekt, in Orca-Objektreihenfolge."""
+    with zipfile.ZipFile(path) as z:
+        model = z.read(MODEL_PATH).decode("utf-8")
+        settings = z.read(SETTINGS_PATH).decode("utf-8")
+    res_start, res_end = model.find("<resources>"), model.find("</resources>")
+    ids = [int(m.group(1)) for m in _OBJECT_RE.finditer(model, res_start, res_end) if "<components>" in m.group(2)]
+    membership: dict[int, int] = {}
+    for p_idx, block in enumerate(re.findall(r"<plate>(.*?)</plate>", settings, re.S)):
+        for inst in re.findall(r"<model_instance>(.*?)</model_instance>", block, re.S):
+            oid = re.search(r'key="object_id" value="(\d+)"', inst)
+            iid = re.search(r'key="instance_id" value="(\d+)"', inst)
+            if oid and iid and int(iid.group(1)) == 0:
+                membership[int(oid.group(1))] = p_idx
+    return [membership.get(i) for i in ids]

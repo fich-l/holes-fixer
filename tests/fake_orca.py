@@ -82,8 +82,12 @@ class Model:
 
 
 class Plater:
-    def __init__(self, project_3mf):
+    def __init__(self, project_3mf, project_path="/Users/test/Projekte/Mein Halter.3mf"):
         self.project = project_3mf
+        self._path = project_path
+
+    def project_path(self):
+        return self._path
 
     def export_3mf_copy(self, path):
         shutil.copyfile(self.project, path)

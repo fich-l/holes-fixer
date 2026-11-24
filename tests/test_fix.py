@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from hole_roof_fixer import meshutil, pipeline, roof
-from hole_roof_fixer.settings import Settings
+from holes_fixer import meshutil, pipeline, roof
+from holes_fixer.settings import Settings
 
 from . import bodies as b
 
@@ -146,7 +146,7 @@ def test_new_roofs_checked_against_intermediate_state():
     # Zwei Dachkörper an derselben Stelle: der zweite muss am ersten (bereits
     # abgezogenen) Dach scheitern, nicht am Originalkörper.
     import copy
-    from hole_roof_fixer import detect
+    from holes_fixer import detect
     m = b.box_with_hole()
     v, f = b.to_vf(m)
     s = Settings()

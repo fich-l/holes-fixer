@@ -25,16 +25,16 @@ def plugin(tmp_path, monkeypatch):
         inst[:3, 3] = offset
         objs.append(fake_orca.ModelObject(name, [fake_orca.Volume(v, f, vol)], [fake_orca.Instance(inst)]))
     orca = fake_orca.install(fake_orca.Model(objs), fake_orca.Plater(str(FIXTURE)))
-    for mod in [m for m in sys.modules if m.startswith("hole_roof_fixer")]:
+    for mod in [m for m in sys.modules if m.startswith("holes_fixer")]:
         del sys.modules[mod]
-    pkg = importlib.import_module("hole_roof_fixer")
-    plugin = importlib.import_module("hole_roof_fixer.plugin")
+    pkg = importlib.import_module("holes_fixer")
+    plugin = importlib.import_module("holes_fixer.plugin")
     monkeypatch.setattr(plugin, "work_dir", lambda: tmp_path / "work")
     opened = []
     monkeypatch.setattr(plugin.subprocess, "Popen", lambda argv, **kw: opened.append(argv))
     yield orca, plugin, opened
     sys.modules.pop("orca", None)
-    for mod in [m for m in sys.modules if m.startswith("hole_roof_fixer")]:
+    for mod in [m for m in sys.modules if m.startswith("holes_fixer")]:
         del sys.modules[mod]
 
 
@@ -50,18 +50,23 @@ def wait_for(win, typ, timeout=20):
     raise AssertionError(f"keine Nachricht {typ}: {win.posted}")
 
 
-def test_registration_declares_only_open_permission(plugin):
+def test_registration_needs_no_upfront_permission(plugin):
     orca, mod, _ = plugin
-    mod.HoleRoofFixerPlugin().register_capabilities()
-    perms = orca._state["permissions"]
-    if sys.platform == "darwin":
-        assert list(perms) == ["process"] and "HoleFixer_Projekt.3mf" in perms["process"][0]
-    assert orca._state["registered"] == [mod.HoleRoofFixer]
+    mod.HolesFixerPlugin().register_capabilities()
+    assert orca._state["permissions"] is None
+    assert orca._state["registered"] == [mod.HolesFixer]
+
+
+def test_result_name(plugin):
+    result_name = plugin[1].result_name
+    assert result_name("Bikewallhook+A1+mini_OG") == "Bikewallhook+A1+mini_OG_holes fixed.3mf"
+    assert result_name("") == "Projekt_holes fixed.3mf"
+    assert result_name("a/b:c") == "a_b_c_holes fixed.3mf"
 
 
 def test_full_flow_creates_new_plate(plugin):
     orca, mod, opened = plugin
-    cap = mod.HoleRoofFixer()
+    cap = mod.HolesFixer()
     result = {}
     th = threading.Thread(target=lambda: result.setdefault("r", cap.execute()))
     th.start()
@@ -78,18 +83,19 @@ def test_full_flow_creates_new_plate(plugin):
     assert rep["output"]["method"] == "B"
     assert len(rep["report"]["fixed"]) == 1
     win.on_message({"cmd": "open"})
-    assert opened and opened[0][-1].endswith("HoleFixer_Projekt.3mf")
+    assert opened and opened[0][-1].endswith("/Mein Halter_holes fixed.3mf")
     win.on_message({"cmd": "close"})
     th.join(5)
     assert not th.is_alive() and result["r"].status == "success"
     out = zipfile.ZipFile(rep["output"]["files"][0])
     s = out.read("Metadata/model_settings.config").decode()
-    assert s.count("<plate>") == 2 and "(Hole Fixer)" in s
+    assert s.count("<plate>") == 2 and "(Holes Fixer)" in s
+    assert '<metadata name="Title">Mein Halter_holes fixed</metadata>' in out.read("3D/3dmodel.model").decode()
 
 
 def test_settings_are_saved(plugin):
     orca, mod, _ = plugin
-    cap = mod.HoleRoofFixer()
+    cap = mod.HolesFixer()
     th = threading.Thread(target=cap.execute)
     th.start()
     while not orca._state["windows"]:
@@ -114,7 +120,7 @@ def test_fallback_a_when_export_fails(plugin, monkeypatch):
     def boom(path):
         raise RuntimeError("export_3mf_copy() needs the 3D view")
     monkeypatch.setattr(orca.host.plater(), "export_3mf_copy", boom)
-    cap = mod.HoleRoofFixer()
+    cap = mod.HolesFixer()
     th = threading.Thread(target=cap.execute)
     th.start()
     while not orca._state["windows"]:

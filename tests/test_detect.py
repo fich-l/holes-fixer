@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from hole_roof_fixer import detect
-from hole_roof_fixer.settings import Settings
+from holes_fixer import detect
+from holes_fixer.settings import Settings
 
 from . import bodies as b
 

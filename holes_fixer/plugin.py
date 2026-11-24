@@ -22,9 +22,9 @@ import orca
 from . import pipeline, project3mf, report
 from .settings import Settings
 
-PLUGIN_NAME = "Hole Roof Fixer"
-EXPORT_NAME = "HoleFixer_Export.3mf"
-PROJECT_NAME = "HoleFixer_Projekt.3mf"
+PLUGIN_NAME = "Holes Fixer"
+EXPORT_NAME = "HolesFixer_Export.3mf"
+RESULT_SUFFIX = "_holes fixed"
 
 
 # ------------------------------------------------------------------ Pfade / Rechte
@@ -54,14 +54,17 @@ def open_argv(files: list[Path]) -> list[str]:
     return base + [str(f) for f in files]
 
 
+def result_name(stem: str) -> str:
+    """Dateiname des Ergebnisses: Name des Originalprojekts + "_holes fixed"."""
+    safe = "".join("_" if c in '/\\:*?"<>|' else c for c in (stem or "").strip()) or "Projekt"
+    return f"{safe}{RESULT_SUFFIX}.3mf"
+
+
 def declare_permissions() -> None:
-    """Einzige benötigte Berechtigung: das Ergebnisprojekt per `open -a OrcaSlicer` öffnen."""
-    if sys.platform != "darwin":
-        return
-    try:
-        orca.request_permissions(process=[str(open_argv([work_dir() / PROJECT_NAME]))])
-    except AttributeError:
-        pass
+    """Keine Berechtigung vorab: Der Ergebnisname hängt vom Projekt ab, und Orca vergleicht
+    Prozessaufrufe exakt. `open -a OrcaSlicer <Ergebnis>` läuft auf dem UI-Thread, dort fragt
+    Orca beim ersten Mal je Projekt nach."""
+    return None
 
 
 # ------------------------------------------------------------------ Modell lesen
@@ -109,6 +112,7 @@ class Session:
         self.analyses: list[pipeline.ObjectAnalysis] = []
         self.to_open: list[Path] = []
         self.scope = "plate"
+        self.project_stem = ""
 
     # ---------------- Konfiguration
     def _load_config(self) -> dict:
@@ -156,7 +160,12 @@ class Session:
             wd = work_dir()
             wd.mkdir(parents=True, exist_ok=True)
             path = wd / EXPORT_NAME
-            orca.host.plater().export_3mf_copy(str(path))
+            plater = orca.host.plater()
+            try:
+                self.project_stem = Path(plater.project_path() or "").stem
+            except Exception:  # noqa: BLE001
+                self.project_stem = ""
+            plater.export_3mf_copy(str(path))
             self.export_path = path
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
@@ -271,14 +280,15 @@ class Session:
                     new_objs.append(project3mf.NewObject(r.analysis.obj.index,
                                                          r.analysis.obj.volume_count or len(r.analysis.obj.parts),
                                                          parts))
-                dst = wd / PROJECT_NAME
+                dst = wd / result_name(self.project_stem)
                 info = project3mf.add_plates_with_objects(str(self.export_path), str(dst),
-                                                          len(model.objects()), new_objs)
+                                                          len(model.objects()), new_objs,
+                                                          title=dst.stem)
                 self.to_open = [dst]
                 pairs = ", ".join(f"Platte {n} (Kopie von Platte {s})"
                                   for n, s in zip(info.plate_numbers, info.source_plates))
-                msg = (f"Projekt gespeichert mit {pairs}: alle Teile an derselben Stelle, angepasste "
-                       "mit „(Hole Fixer)“ im Namen. Orca öffnet es; je nach Einstellung „Einzelinstanz“ "
+                msg = (f"„{dst.name}“ gespeichert mit {pairs}: alle Teile an derselben Stelle, angepasste "
+                       "mit „(Holes Fixer)“ im Namen. Orca öffnet es; je nach Einstellung „Einzelinstanz“ "
                        "in einem neuen Fenster oder mit Rückfrage.")
                 if info.moved_existing:
                     msg += " Hinweis: Durch die zusätzlichen Platten hat Orca das Plattenraster umgestellt."
@@ -295,7 +305,7 @@ class Session:
         for r in changed:
             v, f = r.world_mesh()
             safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in r.analysis.obj.name)[:40]
-            path = wd / f"HoleFixer_{r.analysis.obj.index + 1}_{safe}.stl"
+            path = wd / f"HolesFixer_{r.analysis.obj.index + 1}_{safe}.stl"
             project3mf.write_stl(str(path), v, f, r.analysis.obj.name)
             files.append(path)
         self.to_open = files
@@ -305,7 +315,7 @@ class Session:
 
 # ------------------------------------------------------------------ Registrierung
 
-class HoleRoofFixer(orca.script.ScriptPluginCapabilityBase):
+class HolesFixer(orca.script.ScriptPluginCapabilityBase):
     def get_name(self):
         return PLUGIN_NAME
 
@@ -322,7 +332,7 @@ class HoleRoofFixer(orca.script.ScriptPluginCapabilityBase):
 
 
 @orca.plugin
-class HoleRoofFixerPlugin(orca.base):
+class HolesFixerPlugin(orca.base):
     def register_capabilities(self):
         declare_permissions()
-        orca.register_capability(HoleRoofFixer)
+        orca.register_capability(HolesFixer)

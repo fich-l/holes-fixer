@@ -6,7 +6,7 @@ import math
 import manifold3d as mf
 import numpy as np
 
-from hole_roof_fixer import meshutil
+from holes_fixer import meshutil
 
 
 def box(size=(40.0, 30.0, 30.0), origin=(0.0, 0.0, 0.0)) -> mf.Manifold:

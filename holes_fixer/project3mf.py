@@ -48,7 +48,7 @@ class NewObject:
     source_index: int               # Index in Model.objects()
     volume_count: int
     parts: dict[int, NewPart] = field(default_factory=dict)   # Volumenindex -> neue Geometrie
-    suffix: str = " (Hole Fixer)"
+    suffix: str = " (Holes Fixer)"
 
 
 # ------------------------------------------------------------------ Hilfen
@@ -139,7 +139,7 @@ _PLATE_SKIP_KEYS = {"plater_id", "plater_name"} | {k for k, _ in _THUMB_KEYS}
 
 
 def add_plates_with_objects(src: str, dst: str, expected_objects: int, new_objects: list[NewObject],
-                            plate_name: str = "Hole Fixer") -> EditResult:
+                            plate_name: str = "Holes Fixer", title: str | None = None) -> EditResult:
     """Für jede Platte mit einem geänderten Objekt eine neue Platte anhängen.
 
     Die neue Platte ist eine Kopie der Quellplatte: alle Objekte (Instanzen) dieser Platte an
@@ -361,6 +361,13 @@ def add_plates_with_objects(src: str, dst: str, expected_objects: int, new_objec
     # ---- 3dmodel.model zusammensetzen
     for start, end, text in sorted(replacements, reverse=True):
         model = model[:start] + text + model[end:]
+    if title:
+        tline = f'<metadata name="Title">{escape(title)}</metadata>'
+        if re.search(r'<metadata name="Title">.*?</metadata>', model, re.S):
+            model = re.sub(r'<metadata name="Title">.*?</metadata>', lambda _m: tline, model, count=1, flags=re.S)
+        else:
+            mpos = model.find("<metadata")
+            model = model[:mpos] + tline + "\n " + model[mpos:] if mpos >= 0 else model
     res_end = model.find("</resources>")
     model = model[:res_end] + "\n".join(new_wrappers) + "\n " + model[res_end:]
     build_end = model.find("</build>")

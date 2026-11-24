@@ -9,8 +9,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hole_roof_fixer import meshutil, pipeline, project3mf as p3
-from hole_roof_fixer.settings import Settings
+from holes_fixer import meshutil, pipeline, project3mf as p3
+from holes_fixer.settings import Settings
 
 FIXTURE = Path(__file__).parent / "fixtures" / "orca252_two_objects.3mf"   # von Orca 2.5.2 (CLI) erzeugt
 ORCA = Path.home() / "Applications" / "OrcaSlicer 2.5.2.app" / "Contents" / "MacOS" / "OrcaSlicer"
@@ -53,12 +53,12 @@ def test_adds_plate_copy_with_all_objects(tmp_path):
     settings = z.read("Metadata/model_settings.config").decode()
     plates = re.findall(r"<plate>(.*?)</plate>", settings, re.S)
     assert len(plates) == 2
-    assert 'value="holebox.stl (Hole Fixer)"' in settings
+    assert 'value="holebox.stl (Holes Fixer)"' in settings
     orig_settings = zipfile.ZipFile(FIXTURE).read("Metadata/model_settings.config").decode()
     names = re.findall(r'<object id="\d+"[^>]*>\s*<metadata key="name" value="([^"]+)"', settings)
-    assert names == ["holebox.stl", "blind.stl", "holebox.stl (Hole Fixer)", "blind.stl"]
+    assert names == ["holebox.stl", "blind.stl", "holebox.stl (Holes Fixer)", "blind.stl"]
     assert settings.count('value="blind.stl"') > orig_settings.count('value="blind.stl"')
-    assert "source_file" not in settings.split("(Hole Fixer)")[1].split("</object>")[0]
+    assert "source_file" not in settings.split("(Holes Fixer)")[1].split("</object>")[0]
     assert settings.count("<model_instance>") == 4
     # Plattenspezifische Einstellungen übernommen (hier: locked)
     assert 'key="locked"' in plates[1]
@@ -134,4 +134,4 @@ def test_orca_cli_assigns_new_plate(tmp_path):
     assert len(plates) == 2
     names = dict(re.findall(r'<object id="(\d+)"[^>]*>\s*<metadata key="name" value="([^"]+)"', s))
     on2 = re.findall(r'key="object_id" value="(\d+)"', plates[1])
-    assert sorted(names[i] for i in on2) == ["blind.stl", "holebox.stl (Hole Fixer)"]
+    assert sorted(names[i] for i in on2) == ["blind.stl", "holebox.stl (Holes Fixer)"]

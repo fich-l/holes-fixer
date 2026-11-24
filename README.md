@@ -1,35 +1,39 @@
-# Hole Roof Fixer – OrcaSlicer-Plugin
+# Holes Fixer – OrcaSlicer-Plugin
 
 Findet in den Objekten auf der Platte runde Löcher, deren Decke in der aktuellen Lage
 kritisch überhängt (klassisch: waagerechte Bohrung). Wo Platz ist, formt es das Dach druckbar um:
-**Teardrop**, **gekappter Teardrop** oder **flaches Dach**. Das korrigierte Objekt kommt auf eine
-**neue Platte** an dieselbe Stelle, das Original bleibt unverändert. Am Ende zeigt ein Bericht, was
+**Teardrop**, **gekappter Teardrop** oder **flaches Dach**. Das Ergebnis ist eine Projektkopie
+`<Projektname>_holes fixed.3mf`: Jede betroffene Platte kommt dort als **Kopie** hinzu, mit allen
+Teilen an derselben Stelle; die Originalplatten bleiben unverändert. Am Ende zeigt ein Bericht, was
 angepasst wurde und welche Löcher warum nicht.
 
 Getestet gegen OrcaSlicer **2.5.2** (macOS, Python-Plugin-System, gebündeltes CPython 3.12).
 
 ## Installation
 
-1. Wheel bauen (oder fertiges `dist/hole_roof_fixer-0.1.0-py3-none-any.whl` nehmen):
+1. Wheel bauen (oder fertiges `dist/holes_fixer-<version>-py3-none-any.whl` nehmen):
    ```bash
    python3.12 -m pip install build && python3.12 -m build --wheel
    ```
 2. OrcaSlicer → **Plugins** → Dropdown neben „Browse plugins“ → **Install local plugin** →
-   `dist/hole_roof_fixer-0.1.0-py3-none-any.whl` wählen.
+   `dist/holes_fixer-<version>-py3-none-any.whl` wählen.
+   War vorher „Hole-Roof-Fixer“ installiert: dieses Plugin deinstallieren (anderer Paketname).
 3. Beim ersten Laden installiert Orca die Abhängigkeiten `numpy` und `manifold3d` (über das
-   gebündelte `uv`, einmalig Internet nötig) und fragt nach einer Berechtigung (siehe unten).
-4. Starten: Plugins-Dialog → „Hole Roof Fixer“ → **Run**.
+   gebündelte `uv`, einmalig Internet nötig).
+4. Starten: Plugins-Dialog → „Holes Fixer“ → **Run**.
 
 ### Berechtigung
 
 | Berechtigung | Wert | Wozu |
 |---|---|---|
-| `process` | `['open', '-a', '<OrcaSlicer.app>', '<plugin>/work/HoleFixer_Projekt.3mf']` | Das erzeugte Projekt an das laufende Orca übergeben (wie OrcaCAD). |
+| `process` | `['open', '-a', '<OrcaSlicer.app>', '<plugin>/work/<Projektname>_holes fixed.3mf']` | Das erzeugte Projekt an das laufende Orca übergeben (wie OrcaCAD). |
+
+Orca vergleicht Prozessaufrufe exakt, der Dateiname hängt vom Projekt ab. Orca fragt deshalb beim
+ersten Öffnen **je Projekt einmal** nach (bei Fallback A ebenso für den STL-Aufruf).
 
 Alle Dateien (Projektkopie, Ergebnis, ggf. STL) liegen im Plugin-Ordner unter
 `~/Library/Application Support/OrcaSlicer/orca_plugins/<plugin>/work/`. Dieser Bereich liegt in
-Orcas Datenordner und braucht keine Dateiberechtigung. Beim Fallback A (mehrere STL-Dateien)
-fragt Orca einmal nach dem genauen `open`-Aufruf.
+Orcas Datenordner und braucht keine Dateiberechtigung.
 
 ## Ablauf
 
@@ -43,16 +47,17 @@ fragt Orca einmal nach dem genauen `open`-Aufruf.
    Alle anpassbaren Löcher sind vorausgewählt.
 3. **Ausgewählte anpassen**: Das Plugin prüft den Platz für jedes Loch noch einmal gegen den
    Zwischenstand und führt dann die Booleans aus.
-4. **Weg B (Standard):** Es kopiert das Projekt und hängt für **jede Platte, auf der sich ein
-   Teil geändert hat, eine Kopie dieser Platte** an („Hole Fixer – Platte n“). Die Kopie enthält
-   alle Teile der Quellplatte an derselben Stelle: angepasste mit neuer Geometrie und „(Hole
+4. **Weg B (Standard):** Es kopiert das Projekt nach `<Projektname>_holes fixed.3mf` (Titel
+   ebenso; ungespeichertes Projekt: `Projekt_holes fixed.3mf`) und hängt für **jede Platte, auf der sich ein
+   Teil geändert hat, eine Kopie dieser Platte** an („Holes Fixer – Platte n“). Die Kopie enthält
+   alle Teile der Quellplatte an derselben Stelle: angepasste mit neuer Geometrie und „(Holes
    Fixer)“ im Namen, alle anderen unverändert. Plattenspezifische Einstellungen werden
    übernommen. Die vorhandenen Platten bleiben unverändert. Danach öffnet es die Kopie mit `open -a`.
    - Ist in Orca **„Einzelinstanz“ aus**, öffnet die Kopie in einem *neuen Orca-Fenster*. Dein
      offenes Projekt bleibt unangetastet.
    - Ist Einzelinstanz an, fragt Orca, ob die Datei als Projekt geöffnet werden soll. Dabei wird
      das offene Projekt ersetzt, der Undo-Verlauf geht verloren, und das Projekt heißt danach
-     `HoleFixer_Projekt.3mf`.
+     `<Projektname>_holes fixed`.
 5. **Weg A (Fallback):** Wenn der Export oder der Umbau scheitert, kommen die korrigierten Objekte
    als STL-Dateien auf die aktuelle Platte. Orca bestimmt dann die Position, objektbezogene
    Einstellungen gehen verloren.

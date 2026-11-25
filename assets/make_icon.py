@@ -10,13 +10,13 @@ PART_EDGE = "#D3D0C9"   # lower bevel of the part
 LAYER = "#DCD9D3"       # faint layer lines
 WALL = "#B7B2AA"        # lit inner wall (visible at the bottom of a hole)
 DEEP = "#5A5650"        # shadowed interior / far side
-STRAND = "#E4E1DB"      # sagging filament strands
 ARROW = "#8E9396"
+LABEL = "#6B6862"         # captions under the holes
 
-R = 66                  # hole radius
-CY = 268                # hole centre height
-LX, RX = 152, 360       # hole centres
-DEPTH = 13              # how far the inner opening is shifted up (depth cue)
+R = 82                  # hole radius
+CY = 232                # hole centre height
+LX, RX = 146, 366       # hole centres
+DEPTH = 15              # how far the inner opening is shifted up (depth cue)
 
 
 def circle(cx, cy, r):
@@ -53,21 +53,8 @@ def hole(path_fn, cx, cy, r, ident):
             f'<path d="{outer}" fill="none" stroke="{PART_EDGE}" stroke-width="2"/>')
 
 
-def strands(cx, cy, r):
-    """A few thin filament loops hanging from the ceiling, like in a real print."""
-    out = []
-    for dx, w, drop in ((-14, 30, 9), (10, 24, 6), (-2, 44, 4)):
-        x0, x1 = cx + dx - w / 2, cx + dx + w / 2
-        y0 = cy - math.sqrt(r * r - (x0 - cx) ** 2) + 9
-        y1 = cy - math.sqrt(r * r - (x1 - cx) ** 2) + 9
-        ym = max(y0, y1) + drop
-        out.append(f'<path d="M{x0:.1f},{y0:.1f} Q{(x0 + x1) / 2:.1f},{ym:.1f} {x1:.1f},{y1:.1f}"/>')
-    return (f'<g fill="none" stroke="{STRAND}" stroke-width="1.6" stroke-linecap="round" opacity=".55">'
-            + "".join(out) + "</g>")
-
-
 def main():
-    px, py, pw, ph = 44, 120, 424, 300
+    px, py, pw, ph = 30, 34, 452, 436
     layers = "".join(f'<line x1="{px}" y1="{y}" x2="{px + pw}" y2="{y}"/>' for y in range(py + 10, py + ph, 10))
     svg = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {W}" width="{W}" height="{W}">',
@@ -78,10 +65,12 @@ def main():
         f'<rect x="{px}" y="{py}" width="{pw}" height="{ph}" rx="22" fill="{PART}"/>',
         f'<g clip-path="url(#part)" stroke="{LAYER}" stroke-width="1.5">{layers}</g>',
         hole(sagging_hole, LX, CY, R, "hl"),
-        strands(LX, CY, R),
         hole(teardrop, RX, CY, R, "hr"),
-        f'<path d="M{256 - 14},{CY} H{256 + 10} M{256},{CY - 10} L{256 + 12},{CY} L{256},{CY + 10}" fill="none" '
-        f'stroke="{ARROW}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>',
+        f'<path d="M{256 - 16},{CY} H{256 + 12} M{256 + 1},{CY - 12} L{256 + 15},{CY} L{256 + 1},{CY + 12}" fill="none" '
+        f'stroke="{ARROW}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>',
+        f'<g font-family="-apple-system, Helvetica Neue, Arial, sans-serif" font-size="44" font-weight="600" '
+        f'fill="{LABEL}" text-anchor="middle">'
+        f'<text x="{LX}" y="{CY + R + 82}">Bad</text><text x="{RX}" y="{CY + R + 82}">Fixed</text></g>',
         "</svg>\n",
     ]
     Path(__file__).with_name("icon.svg").write_text("".join(svg))

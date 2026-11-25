@@ -37,8 +37,8 @@ def sagging_hole(cx, cy, r):
         x = cx + r * math.sin(t)
         y = cy - r * math.cos(t)
         top = max(0.0, math.cos(t))          # 1 at the ceiling, 0 below the sides
-        y += 7 * top ** 3                    # ceiling drops a bit
-        y += 1.6 * top ** 2 * math.sin(9 * t)  # and is not quite smooth
+        y += 3 * top ** 4                    # ceiling drops a little
+        y += 0.8 * top ** 2 * math.sin(11 * t)  # and is not quite smooth
         pts.append(f"{x:.1f},{y:.1f}")
     return "M" + " L".join(pts) + " Z"
 
@@ -56,13 +56,13 @@ def hole(path_fn, cx, cy, r, ident):
 def strands(cx, cy, r):
     """A few thin filament loops hanging from the ceiling, like in a real print."""
     out = []
-    for dx, w, drop in ((-34, 18, 10), (-16, 26, 20), (6, 22, 15), (24, 18, 11), (-2, 40, 8)):
+    for dx, w, drop in ((-14, 30, 9), (10, 24, 6), (-2, 44, 4)):
         x0, x1 = cx + dx - w / 2, cx + dx + w / 2
         y0 = cy - math.sqrt(r * r - (x0 - cx) ** 2) + 9
         y1 = cy - math.sqrt(r * r - (x1 - cx) ** 2) + 9
         ym = max(y0, y1) + drop
         out.append(f'<path d="M{x0:.1f},{y0:.1f} Q{(x0 + x1) / 2:.1f},{ym:.1f} {x1:.1f},{y1:.1f}"/>')
-    return (f'<g fill="none" stroke="{STRAND}" stroke-width="2.2" stroke-linecap="round" opacity=".85">'
+    return (f'<g fill="none" stroke="{STRAND}" stroke-width="1.6" stroke-linecap="round" opacity=".55">'
             + "".join(out) + "</g>")
 
 

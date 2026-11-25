@@ -37,7 +37,7 @@ def sagging_hole(cx, cy, r):
         x = cx + r * math.sin(t)
         y = cy - r * math.cos(t)
         top = max(0.0, math.cos(t))          # 1 at the ceiling, 0 below the sides
-        y += 3 * top ** 4                    # ceiling drops a little
+        y += 14 * top ** 8                   # ceiling sags in (dent in the middle)
         y += 0.8 * top ** 2 * math.sin(11 * t)  # and is not quite smooth
         pts.append(f"{x:.1f},{y:.1f}")
     return "M" + " L".join(pts) + " Z"

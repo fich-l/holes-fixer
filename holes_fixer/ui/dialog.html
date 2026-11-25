@@ -124,11 +124,8 @@
   .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--hole); margin-right: 5px; vertical-align: 0; }
 
   /* --- Report and footer */
-  #report { display: none; padding: 14px var(--gap) 4px; border-top: 1px solid var(--border); }
-  #report h2 { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
-  #report ul { margin: 4px 0 10px; padding-left: 18px; }
-  #report li { margin: 2px 0; }
-  #report .files { color: var(--fg-label); word-break: break-all; }
+  #report { display: none; align-items: center; gap: 12px; padding: 12px var(--gap); border-top: 1px solid var(--border); }
+  #report .result { margin: 0; display: inline; margin-right: 12px; }
   #error { display: none; margin: 0 var(--gap) 10px; padding: 8px 10px; background: var(--alert-bg); color: var(--alert); white-space: pre-wrap; }
   footer { display: flex; align-items: center; gap: 12px; padding: 12px var(--gap); border-top: 1px solid var(--border); }
   #count { color: var(--fg-label); flex: 1; }
@@ -306,19 +303,11 @@ function selection() {
 
 function showReport(rep, out) {
   const el = $("report"); el.style.display = "block";
-  let h = `<h2>${rep.fixed.length ? plural(rep.fixed.length, "hole", "holes") + " fixed" : "Nothing fixed"}</h2>`;
-  if (rep.fixed.length) {
-    h += `<ul>` + rep.fixed.map(e => `<li>${esc(e.object)}, hole ${e.hole} (Ø ${de(e.diameter)} mm): ${esc(e.shape)}` +
-      (e.fallback ? ` <span class="label">instead of ${e.tried.map(esc).join(", ")}</span>` : "") + `</li>`).join("") + `</ul>`;
-  }
-  if (rep.not_fixed.length) {
-    h += `<div class="label">Not fixed:</div><ul>` +
-      rep.not_fixed.map(e => `<li>${esc(e.object)}, hole ${e.hole}${e.diameter ? ` (Ø ${de(e.diameter)} mm)` : ""}: ${esc(e.detail || e.reason)}</li>`).join("") + `</ul>`;
-  }
-  if (out && out.method) {
-    h += `<p>${esc(out.message)}</p><p class="files">${out.files.map(esc).join("<br>")}</p>`;
-    h += `<p><button id="reopen">Open in Orca again</button></p>`;
-  }
+  const n = rep.fixed.length;
+  const file = out && out.files && out.files.length ? out.files[0].split("/").pop() : "";
+  let h = `<p class="result">${n ? plural(n, "hole", "holes") + " fixed" : "Nothing fixed"}` +
+          (file ? `, saved in “${esc(file)}”` : "") + `</p>`;
+  if (out && out.method) h += `<button id="reopen">Open in Orca again</button>`;
   el.innerHTML = h;
   const ro = $("reopen"); if (ro) ro.onclick = () => send({cmd: "open"});
   el.scrollIntoView({behavior: "smooth", block: "nearest"});

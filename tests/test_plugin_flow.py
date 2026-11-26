@@ -198,3 +198,29 @@ def test_fallback_a_when_export_fails(plugin, monkeypatch):
     assert all(f.endswith(".stl") for f in rep["output"]["files"]) and len(rep["output"]["files"]) == 2
     win.on_message({"cmd": "close"})
     th.join(5)
+
+
+def test_open_command_per_platform(plugin, monkeypatch):
+    """`open -a` exists only on macOS; Linux/Windows start Orca's own executable."""
+    _, mod, _ = plugin
+    f = [mod.Path("/tmp/work/Project_holes fixed.3mf")]
+    monkeypatch.setattr(mod, "app_bundle", lambda: "/Applications/OrcaSlicer.app")
+    assert mod.open_argv(f, "darwin") == ["open", "-a", "/Applications/OrcaSlicer.app", str(f[0])]
+    monkeypatch.setattr(mod, "orca_executable", lambda: "/app/bin/orca-slicer")
+    assert mod.open_argv(f, "linux") == ["/app/bin/orca-slicer", str(f[0])]
+    monkeypatch.setattr(mod, "orca_executable", lambda: r"C:\Program Files\OrcaSlicer\orca-slicer.exe")
+    assert mod.open_argv(f, "win32") == [r"C:\Program Files\OrcaSlicer\orca-slicer.exe", str(f[0])]
+    monkeypatch.setattr(mod, "orca_executable", lambda: None)
+    assert mod.open_argv(f, "linux") == ["xdg-open", str(f[0])]
+    assert mod.open_argv(f, "win32")[:3] == ["cmd", "/c", "start"]
+
+
+def test_orca_executable_skips_python(plugin, monkeypatch):
+    _, mod, _ = plugin
+    monkeypatch.setattr(mod.sys, "platform", "linux")
+    monkeypatch.setattr(mod.os, "readlink", lambda p: "/app/bin/orca-slicer")
+    assert mod.orca_executable() == "/app/bin/orca-slicer"
+    monkeypatch.setattr(mod.os, "readlink", lambda p: "/usr/bin/python3.12")
+    monkeypatch.setattr(mod.sys, "executable", "/usr/bin/python3.12")
+    monkeypatch.setattr(mod.sys, "_base_executable", "/usr/bin/python3.12", raising=False)
+    assert mod.orca_executable() is None

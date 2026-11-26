@@ -53,10 +53,37 @@ def app_bundle() -> str | None:
     return None
 
 
-def open_argv(files: list[Path]) -> list[str]:
-    app = app_bundle()
-    base = ["open", "-a", app] if app else ["open"]
-    return base + [str(f) for f in files]
+def orca_executable() -> str | None:
+    """Path of the running OrcaSlicer binary (Linux/Windows), or None if it can't be determined."""
+    cands = []
+    if sys.platform.startswith("linux"):
+        try:
+            cands.append(os.readlink("/proc/self/exe"))   # also correct inside Flatpak/AppImage
+        except OSError:
+            pass
+    cands += [sys.executable, getattr(sys, "_base_executable", "")]
+    for c in cands:
+        if c and "orca" in Path(c).name.lower() and "python" not in Path(c).name.lower():
+            return c
+    return None
+
+
+def open_argv(files: list[Path], platform: str | None = None) -> list[str]:
+    """Command that opens `files` in OrcaSlicer on this platform.
+
+    macOS: `open -a <OrcaSlicer.app>`. Linux/Windows: start Orca's own executable with the
+    files (a new Orca window); without it, the desktop's default handler (xdg-open / start)."""
+    platform = platform or sys.platform
+    paths = [str(f) for f in files]
+    if platform == "darwin":
+        app = app_bundle()
+        return (["open", "-a", app] if app else ["open"]) + paths
+    exe = orca_executable()
+    if exe:
+        return [exe] + paths
+    if platform.startswith("win"):
+        return ["cmd", "/c", "start", ""] + paths
+    return ["xdg-open"] + paths[:1]
 
 
 def result_name(stem: str) -> str:
@@ -197,10 +224,12 @@ class Session:
         argv = open_argv(self.to_open)
         try:
             subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
+                             stderr=subprocess.DEVNULL, start_new_session=not sys.platform.startswith("win"))
             self.post({"type": "opened", "files": [p.name for p in self.to_open]})
         except Exception as exc:  # noqa: BLE001
-            self.post({"type": "error", "text": f"Could not open the file ({exc}). It is in: {self.to_open[0].parent}"})
+            self.post({"type": "error", "text": (
+                f"Saved, but Orca couldn't be started automatically ({exc}). Open it with File › Open: "
+                f"{self.to_open[0]}")})
 
     # ---------------- Worker
     def post(self, payload):

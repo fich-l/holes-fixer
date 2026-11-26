@@ -7,7 +7,7 @@ classic case is a horizontal bore). Where there is room, it reshapes the roof so
 in the same place; the original plates stay unchanged. A report at the end lists what was fixed and
 which holes could not be fixed, and why.
 
-Tested with OrcaSlicer **2.5.2** (macOS, Python plugin system, bundled CPython 3.12).
+Tested with OrcaSlicer **2.5.2** (macOS; reported working on Linux/Flatpak), Python plugin system, bundled CPython 3.12.
 
 ## Installation
 
@@ -28,7 +28,7 @@ Tested with OrcaSlicer **2.5.2** (macOS, Python plugin system, bundled CPython 3
 | Permission | Value | Purpose |
 |---|---|---|
 | `threading` | – | Worker thread for the tab (analysis, preview and fixing run in the background). |
-| `process` | `['open', '-a', '<OrcaSlicer.app>', '<plugin>/work/<project name>_holes fixed.3mf']` | Hands the generated project to the running Orca (like OrcaCAD). |
+| `process` | macOS: `['open', '-a', '<OrcaSlicer.app>', '<result file>']` · Linux/Windows: `['<orca executable>', '<result file>']` | Opens the generated project in Orca. |
 
 Orca matches process calls exactly, and the file name depends on the project. So Orca asks
 **once per project** the first time the result is opened (also for the STL call in fallback A).

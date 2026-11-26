@@ -164,5 +164,8 @@ uv venv -p 3.12 .venv && uv pip install --python .venv/bin/python numpy manifold
   new object to plate 2.
 - `tests/test_plugin_flow.py` tests the complete plugin flow with a fake `orca` module.
 
-`reference_plugins/` holds the reference plugins from phase 0 (BumpMesh, OrcaCAD); `docs/phase0.md`
-holds the API research.
+`docs/phase0.md` holds the API research.
+
+## License
+
+GPL-3.0-or-later, see [LICENSE](LICENSE).

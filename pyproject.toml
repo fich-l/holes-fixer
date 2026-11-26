@@ -1,12 +1,14 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "Holes-Fixer"
 version = "0.4.3"
 description = "Holes Fixer: reshapes overhanging hole ceilings into printable roofs (teardrop, capped, flat)."
-authors = [{ name = "Holes Fixer" }]
+authors = [{ name = "fich-l" }]
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = ["numpy", "manifold3d"]
 

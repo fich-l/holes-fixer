@@ -8,3 +8,8 @@ reference_plugins/bumpmesh/whl_extracted/rt/rt/t/
 build/
 dist/
 *.egg-info/
+# Drittanbieter-Referenzen nur lokal (nicht veröffentlichen)
+reference_plugins/
+.DS_Store
+*.log
+assets/video/

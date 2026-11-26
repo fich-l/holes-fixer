@@ -182,6 +182,9 @@ class Session:
                 self.q.put(("preview", (str(msg.get("key")), msg.get("shape"),
                                         "half" if msg.get("variant") == "half" else "full")))
             elif cmd == "apply":
+                if "keep_originals" in msg:      # output option lives next to the button
+                    self.settings.keep_originals = bool(msg["keep_originals"])
+                    self.cap.save_config(json.dumps(self.settings.to_dict()))
                 self.cancel.clear()
                 self.q.put(("apply", list(msg.get("selection") or [])))
             elif cmd == "cancel":
@@ -369,6 +372,13 @@ class Session:
                                                          r.analysis.obj.volume_count or len(r.analysis.obj.parts),
                                                          parts))
                 dst = wd / result_name(self.project_stem)
+                if not self.settings.keep_originals:
+                    rep = project3mf.replace_objects_in_place(str(self.export_path), str(dst),
+                                                              len(model.objects()), new_objs, title=dst.stem)
+                    self.to_open = [dst]
+                    msg = (f"Saved “{dst.name}”: {rep.objects} model(s) replaced in place with the fixed "
+                           "version. Orca opens it in a new window, or asks first if “Single instance” is on.")
+                    return {"method": "B", "files": [str(dst)], "message": msg}
                 info = project3mf.add_plates_with_objects(str(self.export_path), str(dst),
                                                           len(model.objects()), new_objs,
                                                           title=dst.stem)

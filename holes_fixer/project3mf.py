@@ -405,6 +405,80 @@ def add_plates_with_objects(src: str, dst: str, expected_objects: int, new_objec
     return EditResult(new_plate_numbers, [sp + 1 for sp in source_plates], object_count, moved)
 
 
+@dataclass
+class ReplaceResult:
+    objects: int        # objects whose geometry was replaced
+    parts: int          # parts (volumes) whose mesh was replaced
+
+
+def _set_title(model: str, title: str | None) -> str:
+    if not title:
+        return model
+    tline = f'<metadata name="Title">{escape(title)}</metadata>'
+    if re.search(r'<metadata name="Title">.*?</metadata>', model, re.S):
+        return re.sub(r'<metadata name="Title">.*?</metadata>', lambda _m: tline, model, count=1, flags=re.S)
+    mpos = model.find("<metadata")
+    return model[:mpos] + tline + "\n " + model[mpos:] if mpos >= 0 else model
+
+
+def replace_objects_in_place(src: str, dst: str, expected_objects: int, new_objects: list[NewObject],
+                             title: str | None = None) -> ReplaceResult:
+    """Replace the geometry of changed parts in a copy of the project, in place.
+
+    Only the <mesh> of each changed part's object is swapped; ids, transforms, names, plates,
+    instances and settings stay as they are. All instances of an object get the fixed geometry."""
+    with zipfile.ZipFile(src) as zin:
+        names = zin.namelist()
+        data = {n: zin.read(n) for n in names}
+    if MODEL_PATH not in data:
+        raise ProjectEditError(f"{MODEL_PATH} missing from the exported project")
+    model = data[MODEL_PATH].decode("utf-8")
+    res_start, res_end = model.find("<resources>"), model.find("</resources>")
+    if res_start < 0 or res_end < 0:
+        raise ProjectEditError("<resources> not found")
+    wrappers = [(int(m.group(1)), m.group(0)) for m in _OBJECT_RE.finditer(model, res_start, res_end)
+                if "<components>" in m.group(2)]
+    if len(wrappers) != expected_objects:
+        raise ProjectEditError(f"Project has {len(wrappers)} objects, Orca reports {expected_objects}")
+
+    texts: dict[str, str] = {}
+    objects = parts = 0
+    for nobj in new_objects:
+        if not 0 <= nobj.source_index < len(wrappers):
+            raise ProjectEditError("Object index outside the project")
+        _wid, wxml = wrappers[nobj.source_index]
+        comps = _COMPONENT_RE.findall(wxml)
+        if len(comps) != nobj.volume_count:
+            raise ProjectEditError(f"Object {nobj.source_index + 1}: {len(comps)} components, expected {nobj.volume_count}")
+        changed = False
+        for vi, comp in enumerate(comps):
+            np_part = nobj.parts.get(vi)
+            if np_part is None or np_part.vertices is None:
+                continue
+            path = (_attr(comp, "p:path") or "").lstrip("/")
+            pid = int(_attr(comp, "objectid") or -1)
+            if path not in data:
+                raise ProjectEditError(f"Part file {path} missing")
+            text = texts.get(path) or data[path].decode("utf-8")
+            om = re.search(r'(<object\b[^>]*\bid="%d"[^>]*>)(.*?)(</object>)' % pid, text, re.S)
+            if not om or "<mesh>" not in om.group(2):
+                raise ProjectEditError(f"Part {pid} not in {path}")
+            new_mesh = re.search(r"<mesh>.*</mesh>", _mesh_object_xml(pid, np_part.vertices, np_part.triangles), re.S).group(0)
+            body = re.sub(r"<mesh>.*?</mesh>", lambda _m: new_mesh, om.group(2), count=1, flags=re.S)
+            texts[path] = text[:om.start(2)] + body + text[om.end(2):]
+            parts += 1
+            changed = True
+        objects += changed
+
+    data[MODEL_PATH] = _set_title(model, title).encode("utf-8")
+    for path, text in texts.items():
+        data[path] = text.encode("utf-8")
+    with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+        for n in names:
+            zout.writestr(n, data[n])
+    return ReplaceResult(objects, parts)
+
+
 def write_stl(path: str, v: np.ndarray, f: np.ndarray, name: str = "hole_fixer") -> None:
     """Binäres STL (Fallback A)."""
     import struct

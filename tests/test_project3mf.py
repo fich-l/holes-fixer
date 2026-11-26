@@ -135,3 +135,39 @@ def test_orca_cli_assigns_new_plate(tmp_path):
     names = dict(re.findall(r'<object id="(\d+)"[^>]*>\s*<metadata key="name" value="([^"]+)"', s))
     on2 = re.findall(r'key="object_id" value="(\d+)"', plates[1])
     assert sorted(names[i] for i in on2) == ["blind.stl", "holebox.stl (Holes Fixer)"]
+
+
+def test_replace_in_place(tmp_path):
+    """Toggle off: fixed geometry replaces the original part; no new plate or object."""
+    pr = corrected_holebox()
+    dst = tmp_path / "inplace.3mf"
+    info = p3.replace_objects_in_place(str(FIXTURE), str(dst), 2,
+                                       [p3.NewObject(0, 1, {0: p3.NewPart(pr.vertices, pr.triangles)})], title="T_holes fixed")
+    assert (info.objects, info.parts) == (1, 1)
+    z, orig = zipfile.ZipFile(dst), zipfile.ZipFile(FIXTURE)
+    assert sorted(z.namelist()) == sorted(orig.namelist())
+    assert z.read("Metadata/model_settings.config") == orig.read("Metadata/model_settings.config")
+    model, omodel = z.read("3D/3dmodel.model").decode(), orig.read("3D/3dmodel.model").decode()
+    assert re.findall(r"<item [^>]*/>", model) == re.findall(r"<item [^>]*/>", omodel)
+    assert '<metadata name="Title">T_holes fixed</metadata>' in model
+    v, f = read_part(dst, "3D/Objects/holebox.stl_1.model")
+    assert len(v) == len(pr.vertices) and meshutil.is_closed(f)
+    assert z.read("3D/Objects/blind.stl_2.model") == orig.read("3D/Objects/blind.stl_2.model")
+
+
+@pytest.mark.skipif(not ORCA.exists(), reason="OrcaSlicer 2.5.2 not installed")
+def test_orca_cli_loads_in_place_result(tmp_path):
+    pr = corrected_holebox()
+    dst = tmp_path / "inplace.3mf"
+    p3.replace_objects_in_place(str(FIXTURE), str(dst), 2, [p3.NewObject(0, 1, {0: p3.NewPart(pr.vertices, pr.triangles)})])
+    out = tmp_path / "re.3mf"
+    proc = subprocess.Popen([str(ORCA), "--export-3mf", out.name, "--outputdir", str(tmp_path), str(dst)],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        proc.wait(timeout=120)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        pytest.fail("Orca CLI hangs")
+    assert out.exists(), proc.stdout.read().decode()
+    s = zipfile.ZipFile(out).read("Metadata/model_settings.config").decode()
+    assert s.count("<plate>") == 1

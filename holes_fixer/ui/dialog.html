@@ -129,6 +129,7 @@
   #error { display: none; margin: 0 var(--gap) 10px; padding: 8px 10px; background: var(--alert-bg); color: var(--alert); white-space: pre-wrap; }
   footer { display: flex; align-items: center; gap: 12px; padding: 12px var(--gap); border-top: 1px solid var(--border); }
   #count { color: var(--fg-label); flex: 1; }
+  footer label.keep { display: inline-flex; align-items: center; gap: 6px; color: var(--fg-label); cursor: pointer; }
 </style>
 </head>
 <body>
@@ -188,6 +189,7 @@
 <div id="error"></div>
 <footer>
   <span id="count"></span>
+  <label class="keep"><input id="keep_originals" type="checkbox" checked> Add fixed models on a new plate and keep the originals</label>
   <button id="close">Close</button>
   <button id="apply" class="primary" disabled>Fix holes</button>
 </footer>
@@ -196,7 +198,7 @@
 const INITIAL = /*INITIAL*/null;
 const $ = (id) => document.getElementById(id);
 const fields = ["shape", "max_overhang_deg", "cap_height_mm", "min_wall_mm",
-                "min_diameter_enabled", "min_diameter_mm", "max_diameter_enabled", "max_diameter_mm"];
+                "min_diameter_enabled", "min_diameter_mm", "max_diameter_enabled", "max_diameter_mm", "keep_originals"];
 let rows = [];
 let busy = false;
 
@@ -348,7 +350,7 @@ $("analyse").onclick = () => { showError(""); setBusy(true, "Analysing …", nul
   send({cmd: "analyse", settings: getSettings(), scope: $("scope").value}); };
 $("apply").onclick = () => { const sel = selection();
   if (!sel.length) return;
-  showError(""); setBusy(true, "Fixing …", null); send({cmd: "apply", selection: sel}); };
+  showError(""); setBusy(true, "Fixing …", null); send({cmd: "apply", selection: sel, keep_originals: $("keep_originals").checked}); };
 $("cancel").onclick = () => send({cmd: "cancel"});
 $("close").onclick = () => send({cmd: "close"});
 if (INITIAL && INITIAL.mode === "page") $("close").hidden = true;

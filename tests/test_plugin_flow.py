@@ -224,3 +224,25 @@ def test_orca_executable_skips_python(plugin, monkeypatch):
     monkeypatch.setattr(mod.sys, "executable", "/usr/bin/python3.12")
     monkeypatch.setattr(mod.sys, "_base_executable", "/usr/bin/python3.12", raising=False)
     assert mod.orca_executable() is None
+
+
+def test_toggle_off_replaces_in_place(plugin):
+    orca, mod, opened = plugin
+    cap = mod.HolesFixer()
+    th = threading.Thread(target=cap.execute)
+    th.start()
+    while not orca._state["windows"]:
+        time.sleep(0.01)
+    win = orca._state["windows"][0]
+    assert '"keep_originals": true' in orca._state["html"]          # default on
+    win.on_message({"cmd": "ready"})
+    res = wait_for(win, "results")
+    key = next(r["key"] for r in res["rows"] if r["fixable"])
+    win.on_message({"cmd": "apply", "selection": [key], "keep_originals": False})
+    rep = wait_for(win, "report")
+    assert "replaced in place" in rep["output"]["message"]
+    s = zipfile.ZipFile(rep["output"]["files"][0]).read("Metadata/model_settings.config").decode()
+    assert s.count("<plate>") == 1 and "(Holes Fixer)" not in s
+    assert '"keep_originals": false' in orca._state["config"]        # remembered
+    win.on_message({"cmd": "close"})
+    th.join(5)

@@ -22,6 +22,7 @@ class Settings:
     min_diameter_mm: float = 2.0
     max_diameter_enabled: bool = False
     max_diameter_mm: float = 30.0
+    keep_originals: bool = True      # fixed models on a new plate copy; False = replace in place
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "Settings":

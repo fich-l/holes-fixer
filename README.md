@@ -67,6 +67,9 @@ Orca's data folder and needs no file permission.
    - With single instance on, Orca asks whether to open the file as a project. That replaces the
      open project, the undo history is lost, and the project is then called
      `<project name>_holes fixed`.
+   - With **“Add fixed models on a new plate and keep the originals”** turned off (checkbox next
+     to “Fix holes”, on by default), the fixed models instead **replace the originals in place**:
+     same plate, position and settings, no extra plates.
 6. **Path A (fallback):** if the export or the rebuild fails, the fixed objects are imported onto
    the current plate as STL files. Orca then chooses their position, and per-object settings are
    lost.
@@ -83,6 +86,7 @@ Orca's data folder and needs no file permission.
 | Cap | 0.5 mm | height of the flat cap above the hole circle for the capped teardrop |
 | Min. wall | 0.8 mm | wall that must remain around the new roof |
 | Ø from / Ø to | off | optional diameter filter (filtered holes appear grey) |
+| Keep originals | on | add fixed models on a new plate copy; off = replace the models in place |
 
 ## How it works
 

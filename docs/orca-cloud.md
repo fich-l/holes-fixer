@@ -5,7 +5,7 @@ Horizontal holes sag at the top because their ceiling is a 90° overhang. **Hole
 - Finds round holes with a critical overhang in any orientation, including rotated and tilted ones. Vertical holes are skipped.
 - Pick the roof per hole: **teardrop**, **capped teardrop** or **flat roof**. Shapes that would break through or leave too thin a wall are greyed out, with the reason.
 - 3D before/after preview of the whole part, also as a section through the hole.
-- Your project stays untouched: the result is a copy, `<name>_holes fixed.3mf`, where every affected plate is duplicated with the fixed parts in the same place.
+- Your project stays untouched: the result is a copy, `<name>_holes fixed.3mf`. By default every affected plate is duplicated with the fixed parts in the same place; optionally the fixed models replace the originals in place.
 - Runs in its own tab inside OrcaSlicer.
 
 | Before | Teardrop | Capped teardrop |
